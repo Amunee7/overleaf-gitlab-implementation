@@ -3,3 +3,4 @@
 - 2026-11-19: GitLab: przypięta wersja obrazu gitlab/gitlab-ce:19.6.0-ce.0
 zmiana url na serwer ubuntu
 bridge: dodano kod i docker-compose dla kontenera synchronizującego (port 8090)
+setup.sh i konfiguracja: automatyczne generowanie kluczy CHANGE_ME, obsługa bridge oraz aktualizacja IP GitLaba na 192.168.48.144
