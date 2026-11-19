@@ -1,0 +1,4 @@
+---
+services:
+    sharelatex:
+        image: overleafcep/sharelatex:6.3.0-ext-v5.1

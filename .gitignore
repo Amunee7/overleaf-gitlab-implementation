@@ -1,0 +1,7 @@
+# dane i logi
+**/data/
+**/logs/
+# sekrety
+*.env
+*.pem
+*.key
