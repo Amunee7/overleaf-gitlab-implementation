@@ -1,0 +1,11 @@
+services:
+  bridge:
+    build: .
+    container_name: overleaf-gitlab-bridge
+    restart: always
+    ports:
+      - "8090:8090"
+    volumes:
+      - bridge_data:/var/lib/bridge
+volumes:
+  bridge_data:
