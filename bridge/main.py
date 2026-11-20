@@ -56,7 +56,7 @@ def sync_pair(mapping: dict) -> dict:
             run_git(["checkout", "-B", "main", "overleaf/main"], repo_dir)
             if "remotes/gitlab/main" in branches:
                 try:
-                    run_git(["merge", "gitlab/main", "--no-edit"], repo_dir)
+                    run_git(["merge", "gitlab/main", "--allow-unrelated-histories", "--no-edit"], repo_dir)
                 except RuntimeError as e:
                     run_git(["merge", "--abort"], repo_dir)
                     return {"status": "conflict", "detail": str(e)}
