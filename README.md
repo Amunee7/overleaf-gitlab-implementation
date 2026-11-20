@@ -6,7 +6,7 @@
 - System: Ubuntu Server (zalecane min. 12 GB RAM, 60 GB przestrzeni dyskowej z rozszerzoną partycją główną `/` pod obraz `texlive/texlive:latest-full`).
 
 ## Odtworzenie środowiska od zera (Disaster Recovery)
-1. Sklonuj repozytorium do katalogu `~/overleaf-gitlab-deploy` (nie do `~/overleaf-toolkit`!):
+1. Sklonuj repozytorium do katalogu `~/overleaf-gitlab-deploy`:
    ```bash
    git clone [https://github.com/Amunee7/overleaf-gitlab-implementation.git](https://github.com/Amunee7/overleaf-gitlab-implementation.git) ~/overleaf-gitlab-deploy
    cd ~/overleaf-gitlab-deploy```
