@@ -1,13 +1,32 @@
-import subprocess, threading, time
+import json
+import subprocess
+import threading
+import time
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 app = FastAPI(title="Overleaf CE <-> GitLab CE Bridge")
-WORK_DIR = Path("/var/lib/bridge/repos")
+
+BASE_DIR = Path("/var/lib/bridge")
+WORK_DIR = BASE_DIR / "repos"
+MAPPINGS_FILE = BASE_DIR / "mappings.json"
+
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 sync_lock = threading.Lock()
-MAPPINGS = []
+
+def load_mappings() -> list[dict]:
+    if MAPPINGS_FILE.exists():
+        try:
+            return json.loads(MAPPINGS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+    return []
+
+def save_mappings(items: list[dict]) -> None:
+    MAPPINGS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+MAPPINGS: list[dict] = load_mappings()
 
 class MappingCreate(BaseModel):
     id: str
@@ -50,10 +69,15 @@ def sync_pair(mapping: dict) -> dict:
         run_git(["push", "gitlab", "main:main"], repo_dir)
         return {"status": "synced", "id": mapping["id"]}
 
+@app.get("/mappings")
+def list_mappings():
+    return {"count": len(MAPPINGS), "items": [{"id": m["id"]} for m in MAPPINGS]}
+
 @app.post("/mappings")
 def add_mapping(item: MappingCreate):
     MAPPINGS[:] = [m for m in MAPPINGS if m["id"] != item.id]
     MAPPINGS.append(item.model_dump())
+    save_mappings(MAPPINGS)
     return {"added": item.id, "total": len(MAPPINGS)}
 
 @app.post("/sync/{mapping_id}")
