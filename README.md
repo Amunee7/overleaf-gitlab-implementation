@@ -29,36 +29,35 @@
 1. **Przygotuj system i repozytorium** (klonuj wyłącznie do `~/overleaf-gitlab-deploy`, **nie** do `~/overleaf-toolkit`):
    ```bash
    sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2
-   sudo usermod -aG docker "$USER"
+   sudo usermod -aG docker "$USER"```
    # Wyloguj się i zaloguj ponownie, aby aktywować grupę docker
    git clone git@github.com:Amunee7/overleaf-gitlab-implementation.git ~/overleaf-gitlab-deploy
    cd ~/overleaf-gitlab-deploy
 
-    Zainicjuj konfigurację środowiska (deploy.env):
-    Bash
+   Zainicjuj konfigurację środowiska (deploy.env):
+    
 
     scripts/setup.sh
 
-    Skrypt utworzy plik deploy.env i zatrzyma się w celu uzupełnienia adresu administratora. Edytuj plik i ustaw OVERLEAF_ADMIN_EMAIL (oraz zweryfikuj PUBLIC_HOST):
-    Bash
+   Skrypt utworzy plik deploy.env i zatrzyma się w celu uzupełnienia adresu administratora. Edytuj plik i ustaw OVERLEAF_ADMIN_EMAIL (oraz zweryfikuj PUBLIC_HOST):
+    
 
     nano deploy.env
 
-    Uruchom pełną instalację i konfigurację usług:
-    Bash
+   Uruchom pełną instalację i konfigurację usług:
 
     scripts/setup.sh
 
-    Po pobraniu obrazów i osiągnięciu statusu healthy przez GitLaba skrypt automatycznie zarejestruje globalny System Hook i wypisze link aktywacyjny do konta administratora Overleafa (w linku zamień localhost na adres z PUBLIC_HOST). Hasło startowe konta root w GitLabie znajduje się w pliku deploy.env (GITLAB_ROOT_PASSWORD).
+   Po pobraniu obrazów i osiągnięciu statusu healthy przez GitLaba skrypt automatycznie zarejestruje globalny System Hook i wypisze link aktywacyjny do konta administratora Overleafa (w linku zamień localhost na adres z PUBLIC_HOST). Hasło startowe konta root w GitLabie znajduje się w pliku deploy.env (GITLAB_ROOT_PASSWORD).
 
 Łączenie projektu Overleaf z repozytorium GitLab
 
-    W Overleafie wygeneruj token dostępu w Account Settings -> Git Access Tokens (olp_...) oraz skopiuj 24-znakowe ID projektu z adresu URL (/project/<ID>).
+   W Overleafie wygeneruj token dostępu w Account Settings -> Git Access Tokens (olp_...) oraz skopiuj 24-znakowe ID projektu z adresu URL (/project/<ID>).
 
-    W GitLabie utwórz pusty projekt (bez pliku README.md).
+   W GitLabie utwórz pusty projekt (bez pliku README.md).
 
-    Zarejestruj powiązanie jednym poleceniem (globalny System Hook obsłuży zdarzenia push automatycznie):
-    Bash
+   Zarejestruj powiązanie jednym poleceniem (globalny System Hook obsłuży zdarzenia push automatycznie):
+    
 
     cd ~/overleaf-gitlab-deploy
     OVERLEAF_GIT_TOKEN="<TOKEN_OVERLEAF>" scripts/add-mapping.sh "<ID_PROJEKTU_OVERLEAF>" "<WLASCICIEL>/<NAZWA_REPO>"
@@ -66,25 +65,25 @@
 
 Zarządzanie usługami i kopiami zapasowymi
 
-    Sprawdzenie stanu kontenerów (oczekiwane 6 usług: sharelatex, git-bridge, mongo, redis, gitlab, overleaf-gitlab-bridge):
-    Bash
+   Sprawdzenie stanu kontenerów (oczekiwane 6 usług: sharelatex, git-bridge, mongo, redis, gitlab, overleaf-gitlab-bridge):
+    
 
     docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'
 
-    Ręczne uruchomienie usług po zatrzymaniu:
-    Bash
+   Ręczne uruchomienie usług po zatrzymaniu:
+    
 
     (cd ~/overleaf-toolkit && bin/up -d)
     (cd ~/gitlab && docker compose up -d)
     (cd ~/overleaf-gitlab-deploy/bridge && docker compose up -d)
 
-    Ręczne wykonanie kopii zapasowej (automatycznie uruchamiana codziennie o 02:30 przez cron):
-    Bash
+   Ręczne wykonanie kopii zapasowej (automatycznie uruchamiana codziennie o 02:30 przez cron):
+    
 
     ~/overleaf-gitlab-deploy/scripts/backup.sh
 
-    Synchronizacja zmian konfiguracji Overleafa do repozytorium:
-    Bash
+   Synchronizacja zmian konfiguracji Overleafa do repozytorium:
+    
 
     cd ~/overleaf-gitlab-deploy && scripts/pull-config.sh && git diff
 
