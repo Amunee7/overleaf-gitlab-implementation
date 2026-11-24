@@ -1,3 +1,4 @@
+import os
 import json
 import subprocess
 import threading
@@ -92,6 +93,8 @@ def trigger_sync(mapping_id: str):
 
 @app.post("/webhook/gitlab")
 async def gitlab_webhook(request: Request):
+    if os.environ.get("WEBHOOK_SECRET") and request.headers.get("X-Gitlab-Token") != os.environ["WEBHOOK_SECRET"]:
+        raise HTTPException(status_code=401, detail="Bad token")
     payload = await request.json()
     repo_http_url = payload.get("project", {}).get("git_http_url", "")
     results = []

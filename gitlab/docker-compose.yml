@@ -1,15 +1,16 @@
 services:
   gitlab:
-    image: gitlab/gitlab-ce:19.6.0-ce.0
+    image: ${GITLAB_IMAGE}
     container_name: gitlab
     restart: always
     hostname: 'gitlab'
     environment:
+      GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD}
       GITLAB_OMNIBUS_CONFIG: |
-        external_url 'http://192.168.48.144:8929'
+        external_url 'http://${PUBLIC_HOST}:${GITLAB_PORT}'
         gitlab_rails['gitlab_shell_ssh_port'] = 2224
     ports:
-      - '8929:8929'
+      - '${GITLAB_PORT}:${GITLAB_PORT}'
       - '2224:22'
     volumes:
       - ./config:/etc/gitlab

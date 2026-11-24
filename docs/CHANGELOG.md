@@ -7,3 +7,4 @@ setup.sh i konfiguracja: automatyczne generowanie kluczy CHANGE_ME, obsługa bri
 bridge
 bridge i docs: dodano trwały zapis mapowań w mappings.json, endpoint GET /mappings oraz instrukcję odtworzenia środowiska w README.md
 poprawka w bridge
+deploy: deploy.env, init-env.sh, bootstrap.sh, add-mapping.sh, backup.sh; setup.sh idempotentny; sekret webhooka

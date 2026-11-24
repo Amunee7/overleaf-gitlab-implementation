@@ -4,7 +4,9 @@ services:
     container_name: overleaf-gitlab-bridge
     restart: always
     ports:
-      - "8090:8090"
+      - "${BRIDGE_PORT:-8090}:8090"
+    environment:
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
     volumes:
       - bridge_data:/var/lib/bridge
 volumes:

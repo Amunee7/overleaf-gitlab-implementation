@@ -5,3 +5,7 @@
 *.env
 *.pem
 *.key
+.env
+deploy.env
+.gitlab-admin-token
+backups/
