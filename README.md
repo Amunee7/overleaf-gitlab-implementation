@@ -27,28 +27,28 @@
 ## Wdrożenie na czystej maszynie (Disaster Recovery)
 
 1. **Przygotuj system i repozytorium** (klonuj wyłącznie do `~/overleaf-gitlab-deploy`, **nie** do `~/overleaf-toolkit`):
-   ```bash
-   sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2
-   sudo usermod -aG docker "$USER"```
+   
+    sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2
+    sudo usermod -aG docker "$USER"
    # Wyloguj się i zaloguj ponownie, aby aktywować grupę docker
-   ```bash
-   git clone git@github.com:Amunee7/overleaf-gitlab-implementation.git ~/overleaf-gitlab-deploy
-   cd ~/overleaf-gitlab-deploy```
+   
+    git clone git@github.com:Amunee7/overleaf-gitlab-implementation.git ~/overleaf-gitlab-deploy
+    cd ~/overleaf-gitlab-deploy
 
    Zainicjuj konfigurację środowiska (deploy.env):
     
-    ```bash
-    scripts/setup.sh```
+    
+    scripts/setup.sh
 
    Skrypt utworzy plik deploy.env i zatrzyma się w celu uzupełnienia adresu administratora. Edytuj plik i ustaw OVERLEAF_ADMIN_EMAIL (oraz zweryfikuj PUBLIC_HOST):
     
-    ```bash
-    nano deploy.env```
+    
+    nano deploy.env
 
    Uruchom pełną instalację i konfigurację usług:
 
-    ```bash
-    scripts/setup.sh```
+    
+    scripts/setup.sh
 
    Po pobraniu obrazów i osiągnięciu statusu healthy przez GitLaba skrypt automatycznie zarejestruje globalny System Hook i wypisze link aktywacyjny do konta administratora Overleafa (w linku zamień localhost na adres z PUBLIC_HOST). Hasło startowe konta root w GitLabie znajduje się w pliku deploy.env (GITLAB_ROOT_PASSWORD).
 
