@@ -27,10 +27,29 @@ if [ ! -s "$TOKEN_FILE" ]; then
   chmod 600 "$TOKEN_FILE"
 fi
 
-# Zezwól na webhooki do sieci lokalnej (zastępuje klikanie w Admin Area)
-curl -fsS --retry 30 --retry-connrefused --retry-delay 10 --request PUT --header "PRIVATE-TOKEN: $(cat "$TOKEN_FILE")" \
-  "http://${PUBLIC_HOST}:${GITLAB_PORT}/api/v4/application/settings?allow_local_requests_from_web_hooks_and_services=true" >/dev/null
-echo "GitLab: ustawienie sieci webhooków zapisane."
+API_TOKEN="$(cat "$TOKEN_FILE")"
+GITLAB_API="http://${PUBLIC_HOST}:${GITLAB_PORT}/api/v4"
+HOOK_URL="http://${PUBLIC_HOST}:${BRIDGE_PORT}/webhook/gitlab"
+
+# 1. Zezwól na webhooki oraz system hooki do sieci lokalnej
+curl -fsS --retry 30 --retry-connrefused --retry-delay 10 \
+  --request PUT --header "PRIVATE-TOKEN: ${API_TOKEN}" \
+  "${GITLAB_API}/application/settings?allow_local_requests_from_web_hooks_and_services=true&allow_local_requests_from_system_hooks=true" >/dev/null
+echo "GitLab: ustawienia sieciowe dla webhooków i system hooków zapisane."
+
+# 2. Utwórz globalny System Hook (jeśli jeszcze nie istnieje)
+EXISTING_HOOKS="$(curl -fsS --header "PRIVATE-TOKEN: ${API_TOKEN}" "${GITLAB_API}/hooks")"
+if echo "$EXISTING_HOOKS" | grep -qF "$HOOK_URL"; then
+  echo "GitLab: globalny System Hook już istnieje."
+else
+  curl -fsS --request POST --header "PRIVATE-TOKEN: ${API_TOKEN}" \
+    --data-urlencode "url=${HOOK_URL}" \
+    --data "push_events=true" \
+    --data "enable_ssl_verification=false" \
+    --data-urlencode "token=${WEBHOOK_SECRET}" \
+    "${GITLAB_API}/hooks" >/dev/null
+  echo "GitLab: utworzono globalny System Hook dla wszystkich repozytoriów."
+fi
 
 # Konto administratora Overleafa (jeśli istnieje, polecenie zgłosi błąd i idziemy dalej)
 (cd "$TOOLKIT_DIR" && bin/docker-compose exec -T sharelatex /bin/bash -c \
