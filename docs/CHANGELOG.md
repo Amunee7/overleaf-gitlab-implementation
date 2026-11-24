@@ -8,3 +8,4 @@ bridge
 bridge i docs: dodano trwały zapis mapowań w mappings.json, endpoint GET /mappings oraz instrukcję odtworzenia środowiska w README.md
 poprawka w bridge
 deploy: deploy.env, init-env.sh, bootstrap.sh, add-mapping.sh, backup.sh; setup.sh idempotentny; sekret webhooka
+- 2026-11-24: bootstrap.sh: curl ponawia próby (--retry-connrefused), bo status healthy GitLaba nie gwarantował jeszcze odpowiedzi na porcie 8929

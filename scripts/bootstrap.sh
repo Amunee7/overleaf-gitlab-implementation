@@ -28,7 +28,7 @@ if [ ! -s "$TOKEN_FILE" ]; then
 fi
 
 # Zezwól na webhooki do sieci lokalnej (zastępuje klikanie w Admin Area)
-curl -fsS --request PUT --header "PRIVATE-TOKEN: $(cat "$TOKEN_FILE")" \
+curl -fsS --retry 30 --retry-connrefused --retry-delay 10 --request PUT --header "PRIVATE-TOKEN: $(cat "$TOKEN_FILE")" \
   "http://${PUBLIC_HOST}:${GITLAB_PORT}/api/v4/application/settings?allow_local_requests_from_web_hooks_and_services=true" >/dev/null
 echo "GitLab: ustawienie sieci webhooków zapisane."
 
