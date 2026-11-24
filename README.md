@@ -27,9 +27,9 @@
 ## Wdrożenie na czystej maszynie (Disaster Recovery)
 
 1. **Przygotuj system i repozytorium** (klonuj wyłącznie do `~/overleaf-gitlab-deploy`, **nie** do `~/overleaf-toolkit`):
-    ```bash
+    
     sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2
-    sudo usermod -aG docker "$USER"```
+    sudo usermod -aG docker "$USER"
 
    Wyloguj się i zaloguj ponownie, aby aktywować grupę docker
 
