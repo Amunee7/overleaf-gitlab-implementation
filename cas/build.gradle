@@ -36,10 +36,6 @@ dependencies {
     implementation "org.apereo.cas:cas-server-support-person-directory"
     implementation "org.apereo.cas:cas-server-support-person-directory-core"
     implementation "org.apereo.cas:cas-server-support-themes-bootstrap"
-    implementation "org.apereo.cas:cas-server-support-pm"
-    implementation "org.apereo.cas:cas-server-support-pm-core"
-    implementation "org.apereo.cas:cas-server-support-pm-webflow"
-    implementation "org.apereo.cas:cas-server-support-captcha-core"
     implementation "org.apereo.cas:cas-server-webapp-resources"
     implementation "org.apereo.cas:cas-server-core"
 }
