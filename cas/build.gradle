@@ -1,0 +1,53 @@
+plugins {
+    id 'war'
+    id 'org.springframework.boot' version '3.5.6'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation enforcedPlatform("org.apereo.cas:cas-server-support-bom:${project.property('cas.version')}")
+    implementation "org.apereo.cas:cas-server-webapp-tomcat"
+    implementation "org.apereo.cas:cas-server-webapp-init"
+    implementation "org.apereo.cas:cas-server-webapp-init-tomcat"
+    implementation "org.apereo.cas:cas-server-core-logging"
+    implementation "org.apereo.cas:cas-server-support-thymeleaf"
+    implementation "org.apereo.cas:cas-server-support-oidc"
+    implementation "org.apereo.cas:cas-server-support-json-service-registry"
+    implementation "org.apereo.cas:cas-server-core-scripting"
+    // Moduly rdzenia podane jawnie: sam cas-server-webapp-tomcat jest wrzucany jako zagniezdzony .war,
+    // a bez nich start CAS konczy sie bledem braku beana authenticationServiceSelectionPlan
+    implementation "org.apereo.cas:cas-server-core-authentication"
+    implementation "org.apereo.cas:cas-server-core-cookie"
+    implementation "org.apereo.cas:cas-server-core-events"
+    implementation "org.apereo.cas:cas-server-core-logout"
+    implementation "org.apereo.cas:cas-server-core-tickets"
+    implementation "org.apereo.cas:cas-server-support-validation"
+    implementation "org.apereo.cas:cas-server-support-validation-core"
+    implementation "org.apereo.cas:cas-server-support-webconfig"
+    implementation "org.apereo.cas:cas-server-support-person-directory"
+    implementation "org.apereo.cas:cas-server-support-person-directory-core"
+    implementation "org.apereo.cas:cas-server-support-themes-bootstrap"
+    implementation "org.apereo.cas:cas-server-support-pm"
+    implementation "org.apereo.cas:cas-server-support-pm-core"
+    implementation "org.apereo.cas:cas-server-support-pm-webflow"
+    implementation "org.apereo.cas:cas-server-support-captcha-core"
+    implementation "org.apereo.cas:cas-server-webapp-resources"
+    implementation "org.apereo.cas:cas-server-core"
+}
+
+springBoot {
+    mainClass = 'org.apereo.cas.web.CasWebApplication'
+}
+
+bootWar {
+    archiveFileName = 'cas.war'
+}
