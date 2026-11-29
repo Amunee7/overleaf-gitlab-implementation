@@ -1,53 +1,200 @@
 import os
+import re
 import json
+import hashlib
+import secrets
+import string
 import subprocess
 import threading
 import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+from bson import ObjectId
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
+from pymongo import MongoClient
 
 app = FastAPI(title="Overleaf CE <-> GitLab CE Bridge")
 
 BASE_DIR = Path("/var/lib/bridge")
 WORK_DIR = BASE_DIR / "repos"
 MAPPINGS_FILE = BASE_DIR / "mappings.json"
+OVERLEAF_TOKENS_FILE = BASE_DIR / "overleaf_tokens.json"
 
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 sync_lock = threading.Lock()
 
-def load_mappings() -> list[dict]:
-    if MAPPINGS_FILE.exists():
-        try:
-            return json.loads(MAPPINGS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-    return []
+MONGO_URI = os.environ.get("MONGO_URI", "mongodb://mongo:27017")
+MONGO_DB = os.environ.get("MONGO_DB", "sharelatex")
+OVERLEAF_GIT_INTERNAL_URL = os.environ.get("OVERLEAF_GIT_INTERNAL_URL", "http://git-bridge:8000").rstrip("/")
+GITLAB_DOMAIN = os.environ.get("GITLAB_DOMAIN", "").strip()
+GITLAB_API_TOKEN = os.environ.get("GITLAB_API_TOKEN", "").strip()
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
+BRIDGE_INTERNAL_URL = os.environ.get("BRIDGE_INTERNAL_URL", "http://overleaf-gitlab-bridge:8090").rstrip("/")
 
-def save_mappings(items: list[dict]) -> None:
-    MAPPINGS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+PAT_PREFIX = "olp_"
+PAT_CHARS = string.ascii_letters + string.digits
+
+
+def slugify(text: str, fallback: str) -> str:
+    norm = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", norm).strip("-._").lower()
+    return slug[:60] if slug else fallback
+
+
+def load_json_file(path: Path, default):
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return default
+    return default
+
+
+def save_json_file(path: Path, data) -> None:
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def load_mappings() -> list[dict]:
+    items = load_json_file(MAPPINGS_FILE, [])
+    cleaned = []
+    changed = False
+    for m in items:
+        url = m.get("overleaf_url", "")
+        if "192.168." in url:
+            changed = True
+            continue
+        fixed_url = re.sub(r"^(https?://git-bridge:8000)/git/([^/]+)/?$", r"\1/\2", url)
+        if fixed_url != url:
+            m["overleaf_url"] = fixed_url
+            changed = True
+        cleaned.append(m)
+    if changed:
+        save_json_file(MAPPINGS_FILE, cleaned)
+    return cleaned
+
 
 MAPPINGS: list[dict] = load_mappings()
+OVERLEAF_TOKENS: dict[str, dict] = load_json_file(OVERLEAF_TOKENS_FILE, {})
+
 
 class MappingCreate(BaseModel):
     id: str
     overleaf_url: str
     gitlab_url: str
+    gitlab_path: str = ""
+    owner_id: str = ""
+
+
+def get_mongo_db():
+    mongo = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000)
+    return mongo[MONGO_DB]
+
+
+def get_or_create_overleaf_pat(owner_id: str) -> str:
+    now = datetime.now(timezone.utc)
+    cached = OVERLEAF_TOKENS.get(owner_id)
+    if cached:
+        try:
+            exp = datetime.fromisoformat(cached["expires_at"])
+            if exp > now + timedelta(days=7):
+                return cached["token"]
+        except Exception:
+            pass
+
+    db = get_mongo_db()
+    raw_token = PAT_PREFIX + "".join(secrets.choice(PAT_CHARS) for _ in range(36))
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    expires_at = now + timedelta(days=365)
+
+    db.oauthAccessTokens.insert_one({
+        "accessToken": token_hash,
+        "accessTokenPartial": raw_token[:8],
+        "user_id": ObjectId(owner_id),
+        "type": "personal_access_token",
+        "scope": "git_bridge",
+        "createdAt": now,
+        "expiresAt": expires_at,
+    })
+
+    OVERLEAF_TOKENS[owner_id] = {
+        "token": raw_token,
+        "expires_at": expires_at.isoformat(),
+    }
+    save_json_file(OVERLEAF_TOKENS_FILE, OVERLEAF_TOKENS)
+    return raw_token
+
+
+def build_overleaf_remote_url(mapping: dict) -> str:
+    owner_id = mapping.get("owner_id", "")
+    if not owner_id:
+        db = get_mongo_db()
+        proj = db.projects.find_one({"_id": ObjectId(mapping["id"])}, {"owner_ref": 1})
+        if proj and proj.get("owner_ref"):
+            owner_id = str(proj["owner_ref"])
+            mapping["owner_id"] = owner_id
+            save_json_file(MAPPINGS_FILE, MAPPINGS)
+
+    if not owner_id:
+        return mapping["overleaf_url"]
+
+    pat = get_or_create_overleaf_pat(owner_id)
+    parsed = urlparse(mapping["overleaf_url"])
+    return f"{parsed.scheme}://git:{pat}@{parsed.netloc}{parsed.path}"
+
+
+def gitlab_base_url() -> str:
+    if not GITLAB_DOMAIN:
+        raise RuntimeError("Brak zmiennej GITLAB_DOMAIN")
+    return f"https://{GITLAB_DOMAIN}"
+
+
+def gitlab_headers() -> dict:
+    if not GITLAB_API_TOKEN:
+        raise RuntimeError("Brak zmiennej GITLAB_API_TOKEN")
+    return {"PRIVATE-TOKEN": GITLAB_API_TOKEN}
+
+
+def auth_gitlab_clone_url(http_url: str) -> str:
+    parsed = urlparse(http_url)
+    return f"{parsed.scheme}://oauth2:{GITLAB_API_TOKEN}@{parsed.netloc}{parsed.path}"
+
+
+def mask_secrets(text: str) -> str:
+    out = text
+    if GITLAB_API_TOKEN:
+        out = out.replace(GITLAB_API_TOKEN, "***")
+    out = re.sub(r"olp_[A-Za-z0-9]{10,}", "olp_***", out)
+    return out
+
 
 def run_git(args: list[str], cwd: Path) -> str:
     res = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"Git error ({' '.join(args)}): {res.stderr.strip()}")
+        raise RuntimeError(f"Git error ({' '.join(args)}): {mask_secrets(res.stderr.strip())}")
     return res.stdout.strip()
+
 
 def sync_pair(mapping: dict) -> dict:
     with sync_lock:
         repo_dir = WORK_DIR / mapping["id"]
+        overleaf_remote = build_overleaf_remote_url(mapping)
+        gitlab_remote = auth_gitlab_clone_url(mapping["gitlab_url"])
+
         if not repo_dir.exists():
             repo_dir.mkdir(parents=True)
             run_git(["init", "-b", "main"], repo_dir)
-            run_git(["remote", "add", "overleaf", mapping["overleaf_url"]], repo_dir)
-            run_git(["remote", "add", "gitlab", mapping["gitlab_url"]], repo_dir)
+            run_git(["remote", "add", "overleaf", overleaf_remote], repo_dir)
+            run_git(["remote", "add", "gitlab", gitlab_remote], repo_dir)
+        else:
+            run_git(["remote", "set-url", "overleaf", overleaf_remote], repo_dir)
+            run_git(["remote", "set-url", "gitlab", gitlab_remote], repo_dir)
+        run_git(["config", "user.name", "Overleaf GitLab Bridge"], repo_dir)
+        run_git(["config", "user.email", "bridge@prz.local"], repo_dir)
 
         run_git(["fetch", "overleaf"], repo_dir)
         run_git(["fetch", "gitlab"], repo_dir)
@@ -70,16 +217,118 @@ def sync_pair(mapping: dict) -> dict:
         run_git(["push", "gitlab", "main:main"], repo_dir)
         return {"status": "synced", "id": mapping["id"]}
 
+
+def ensure_gitlab_project(client: httpx.Client, owner_id: str, owner_email: str, project_id: str, project_name: str) -> dict | None:
+    base = gitlab_base_url()
+    headers = gitlab_headers()
+
+    r_user = client.get(f"{base}/api/v4/users", params={"search": owner_email}, headers=headers)
+    r_user.raise_for_status()
+    users = [u for u in r_user.json() if u.get("email", "").lower() == owner_email.lower()]
+    if not users:
+        print(f"[AUTO-PROVISION] Pominięto projekt {project_id}: użytkownik {owner_email} nie ma jeszcze konta w GitLabie.")
+        return None
+
+    user = users[0]
+    user_id = user["id"]
+    username = user["username"]
+    repo_slug = f"{slugify(project_name, 'overleaf-project')}-{project_id[-6:]}"
+    full_path = f"{username}/{repo_slug}"
+
+    encoded_path = f"{username}%2F{repo_slug}"
+    r_proj = client.get(f"{base}/api/v4/projects/{encoded_path}", headers=headers)
+    if r_proj.status_code == 200:
+        proj_data = r_proj.json()
+    else:
+        safe_display_name = re.sub(r"[^a-zA-Z0-9 _+.\-ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+", " ", project_name).strip() or "Overleaf Project"
+        payload = {
+            "name": f"{safe_display_name} - {project_id[-6:]}",
+            "path": repo_slug,
+            "visibility": "private",
+            "initialize_with_readme": False,
+            "description": f"Automatyczne repozytorium zsynchronizowane z Overleaf (ID: {project_id})",
+        }
+        r_create = client.post(f"{base}/api/v4/projects/user/{user_id}", json=payload, headers=headers)
+        if r_create.status_code >= 400:
+            raise RuntimeError(f"GitLab API {r_create.status_code}: {r_create.text}")
+        proj_data = r_create.json()
+
+        hook_payload = {
+            "url": f"{BRIDGE_INTERNAL_URL}/webhook/gitlab",
+            "push_events": True,
+            "enable_ssl_verification": False,
+        }
+        if WEBHOOK_SECRET:
+            hook_payload["token"] = WEBHOOK_SECRET
+        client.post(f"{base}/api/v4/projects/{proj_data['id']}/hooks", json=hook_payload, headers=headers)
+
+    return {
+        "id": project_id,
+        "overleaf_url": f"{OVERLEAF_GIT_INTERNAL_URL}/{project_id}/",
+        "gitlab_url": proj_data["http_url_to_repo"],
+        "gitlab_path": full_path,
+        "owner_email": owner_email,
+        "owner_id": owner_id,
+    }
+
+
+def discover_new_overleaf_projects() -> list[dict]:
+    if not GITLAB_DOMAIN or not GITLAB_API_TOKEN:
+        return []
+
+    created = []
+    known_ids = {m["id"] for m in MAPPINGS}
+    db = get_mongo_db()
+
+    with httpx.Client(timeout=15.0) as client:
+        for proj in db.projects.find({"$or": [{"trashed": {"$exists": False}}, {"trashed": {"$size": 0}}]}):
+            pid = str(proj["_id"])
+            if pid in known_ids:
+                continue
+            owner_ref = proj.get("owner_ref")
+            if not owner_ref:
+                continue
+            owner_id = str(owner_ref)
+            user_doc = db.users.find_one({"_id": ObjectId(owner_id)}, {"email": 1})
+            if not user_doc or not user_doc.get("email"):
+                continue
+
+            mapping = ensure_gitlab_project(client, owner_id, user_doc["email"], pid, proj.get("name", "projekt"))
+            if mapping:
+                MAPPINGS.append(mapping)
+                save_json_file(MAPPINGS_FILE, MAPPINGS)
+                known_ids.add(pid)
+                created.append(mapping)
+                print(f"[AUTO-PROVISION] Połączono projekt Overleaf '{proj.get('name')}' ({pid}) -> {mapping['gitlab_path']}")
+    return created
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "mappings": len(MAPPINGS)}
+
+
 @app.get("/mappings")
 def list_mappings():
-    return {"count": len(MAPPINGS), "items": [{"id": m["id"]} for m in MAPPINGS]}
+    return {"count": len(MAPPINGS), "items": MAPPINGS}
+
 
 @app.post("/mappings")
 def add_mapping(item: MappingCreate):
     MAPPINGS[:] = [m for m in MAPPINGS if m["id"] != item.id]
     MAPPINGS.append(item.model_dump())
-    save_mappings(MAPPINGS)
+    save_json_file(MAPPINGS_FILE, MAPPINGS)
     return {"added": item.id, "total": len(MAPPINGS)}
+
+
+@app.post("/discover")
+def trigger_discovery():
+    try:
+        created = discover_new_overleaf_projects()
+        return {"discovered": len(created), "items": created}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/sync/{mapping_id}")
 def trigger_sync(mapping_id: str):
@@ -91,27 +340,37 @@ def trigger_sync(mapping_id: str):
                 raise HTTPException(status_code=500, detail=str(e))
     raise HTTPException(status_code=404, detail="Nie znaleziono mapowania")
 
+
 @app.post("/webhook/gitlab")
 async def gitlab_webhook(request: Request):
-    if os.environ.get("WEBHOOK_SECRET") and request.headers.get("X-Gitlab-Token") != os.environ["WEBHOOK_SECRET"]:
+    if WEBHOOK_SECRET and request.headers.get("X-Gitlab-Token") != WEBHOOK_SECRET:
         raise HTTPException(status_code=401, detail="Bad token")
     payload = await request.json()
+    path_with_ns = payload.get("project", {}).get("path_with_namespace", "")
     repo_http_url = payload.get("project", {}).get("git_http_url", "")
     results = []
     for m in MAPPINGS:
-        repo_path = repo_http_url.split(":8929/")[-1] if ":8929/" in repo_http_url else ""
-        if repo_path and repo_path in m["gitlab_url"]:
+        if (path_with_ns and path_with_ns == m.get("gitlab_path")) or (
+            path_with_ns and f"/{path_with_ns}.git" in m.get("gitlab_url", "")
+        ) or (repo_http_url and repo_http_url == m.get("gitlab_url")):
             results.append(sync_pair(m))
     return {"webhook_processed": len(results), "results": results}
 
+
 def background_poller():
     while True:
-        time.sleep(15)
-        for m in MAPPINGS:
+        try:
+            discover_new_overleaf_projects()
+        except Exception as e:
+            print(f"[DISCOVERY ERROR] {e}")
+
+        for m in list(MAPPINGS):
             try:
                 sync_pair(m)
             except Exception as e:
                 print(f"[POLLER ERROR] {m['id']}: {e}")
+        time.sleep(10)
+
 
 @app.on_event("startup")
 def start_poller():
