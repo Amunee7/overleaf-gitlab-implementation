@@ -282,18 +282,85 @@ def sync_pair(mapping: dict) -> dict:
         return {"status": "synced", "id": mapping["id"], "commit": head_sha[:7]}
 
 
-def ensure_gitlab_project(client: httpx.Client, owner_id: str, owner_email: str, project_id: str, project_name: str) -> dict | None:
+def sanitize_gitlab_username(email: str) -> str:
+    local_part = email.split("@", 1)[0]
+    norm = unicodedata.normalize("NFKD", local_part).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^a-zA-Z0-9_.-]+", "_", norm).strip("._-")
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = f"user_{cleaned}" if cleaned else f"user_{secrets.token_hex(3)}"
+    if cleaned.endswith(".git") or cleaned.endswith(".atom"):
+        cleaned = cleaned.rsplit(".", 1)[0]
+    return cleaned[:40]
+
+
+def ensure_gitlab_user(client: httpx.Client, user_doc: dict) -> dict | None:
+    email = (user_doc.get("email") or "").strip()
+    if not email:
+        return None
+
     base = gitlab_base_url()
     headers = gitlab_headers()
 
-    r_user = client.get(f"{base}/api/v4/users", params={"search": owner_email}, headers=headers)
+    r_user = client.get(f"{base}/api/v4/users", params={"search": email}, headers=headers)
     r_user.raise_for_status()
-    users = [u for u in r_user.json() if u.get("email", "").lower() == owner_email.lower()]
-    if not users:
-        print(f"[AUTO-PROVISION] Pominięto projekt {project_id}: użytkownik {owner_email} nie ma jeszcze konta w GitLabie.")
-        return None
+    existing = [u for u in r_user.json() if u.get("email", "").lower() == email.lower()]
+    if existing:
+        return existing[0]
 
-    user = users[0]
+    base_username = sanitize_gitlab_username(email)
+    first_name = (user_doc.get("first_name") or "").strip()
+    last_name = (user_doc.get("last_name") or "").strip()
+    display_name = f"{first_name} {last_name}".strip() or base_username
+
+    for attempt in range(5):
+        candidate = base_username if attempt == 0 else f"{base_username[:34]}_{secrets.token_hex(2)}"
+        payload = {
+            "email": email,
+            "username": candidate,
+            "name": display_name,
+            "password": secrets.token_urlsafe(24),
+            "skip_confirmation": True,
+        }
+        r_create = client.post(f"{base}/api/v4/users", json=payload, headers=headers)
+        if r_create.status_code in (200, 201):
+            created_user = r_create.json()
+            print(f"[USER-PROVISION] Utworzono konto GitLab '{candidate}' dla {email} (Overleaf -> GitLab)")
+            return created_user
+        if r_create.status_code == 409 and "Username" in r_create.text:
+            continue
+        if r_create.status_code == 409 and "Email" in r_create.text:
+            r_retry = client.get(f"{base}/api/v4/users", params={"search": email}, headers=headers)
+            r_retry.raise_for_status()
+            matched = [u for u in r_retry.json() if u.get("email", "").lower() == email.lower()]
+            if matched:
+                return matched[0]
+        raise RuntimeError(f"GitLab user create error {r_create.status_code}: {r_create.text}")
+
+    return None
+
+
+def provision_gitlab_users_from_overleaf() -> int:
+    if not GITLAB_DOMAIN or not GITLAB_API_TOKEN:
+        return 0
+
+    db = get_mongo_db()
+    ensured = 0
+    with httpx.Client(timeout=15.0) as client:
+        for user_doc in db.users.find({}, {"email": 1, "first_name": 1, "last_name": 1}):
+            if ensure_gitlab_user(client, user_doc):
+                ensured += 1
+    return ensured
+
+
+def ensure_gitlab_project(client: httpx.Client, owner_id: str, user_doc: dict, project_id: str, project_name: str) -> dict | None:
+    base = gitlab_base_url()
+    headers = gitlab_headers()
+    owner_email = user_doc["email"]
+
+    user = ensure_gitlab_user(client, user_doc)
+    if not user:
+        print(f"[AUTO-PROVISION] Pominięto projekt {project_id}: nie udało się utworzyć konta GitLab dla {owner_email}.")
+        return None
     user_id = user["id"]
     username = user["username"]
     repo_slug = f"{slugify(project_name, 'overleaf-project')}-{project_id[-6:]}"
@@ -351,11 +418,11 @@ def discover_new_overleaf_projects() -> list[dict]:
             if not owner_ref:
                 continue
             owner_id = str(owner_ref)
-            user_doc = db.users.find_one({"_id": ObjectId(owner_id)}, {"email": 1})
+            user_doc = db.users.find_one({"_id": ObjectId(owner_id)}, {"email": 1, "first_name": 1, "last_name": 1})
             if not user_doc or not user_doc.get("email"):
                 continue
 
-            mapping = ensure_gitlab_project(client, owner_id, user_doc["email"], pid, proj.get("name", "projekt"))
+            mapping = ensure_gitlab_project(client, owner_id, user_doc, pid, proj.get("name", "projekt"))
             if mapping:
                 MAPPINGS.append(mapping)
                 save_json_file(MAPPINGS_FILE, MAPPINGS)
@@ -422,6 +489,7 @@ async def gitlab_webhook(request: Request):
 def background_poller():
     while True:
         try:
+            provision_gitlab_users_from_overleaf()
             discover_new_overleaf_projects()
         except Exception as e:
             print(f"[DISCOVERY ERROR] {e}")
