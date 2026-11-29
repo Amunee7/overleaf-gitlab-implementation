@@ -9,7 +9,7 @@ services:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - GITLAB_DOMAIN=${GITLAB_DOMAIN}
       - GITLAB_API_TOKEN=${GITLAB_API_TOKEN}
-      - OVERLEAF_GIT_INTERNAL_URL=http://git-bridge:8000/git
+      - OVERLEAF_GIT_INTERNAL_URL=http://git-bridge:8000
       - MONGO_URI=mongodb://mongo:27017
       - MONGO_DB=sharelatex
     volumes:

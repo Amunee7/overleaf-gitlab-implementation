@@ -31,7 +31,7 @@ sync_lock = threading.Lock()
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://mongo:27017")
 MONGO_DB = os.environ.get("MONGO_DB", "sharelatex")
-OVERLEAF_GIT_INTERNAL_URL = os.environ.get("OVERLEAF_GIT_INTERNAL_URL", "http://git-bridge:8000").rstrip("/")
+OVERLEAF_GIT_INTERNAL_URL = re.sub(r"/git/?$", "", os.environ.get("OVERLEAF_GIT_INTERNAL_URL", "http://git-bridge:8000").rstrip("/"))
 GITLAB_DOMAIN = os.environ.get("GITLAB_DOMAIN", "").strip()
 GITLAB_API_TOKEN = os.environ.get("GITLAB_API_TOKEN", "").strip()
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
