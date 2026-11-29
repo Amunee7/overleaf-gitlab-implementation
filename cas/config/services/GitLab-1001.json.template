@@ -1,0 +1,23 @@
+{
+  "@class": "org.apereo.cas.services.OidcRegisteredService",
+  "clientId": "gitlab-client",
+  "clientSecret": "${GITLAB_OIDC_CLIENT_SECRET}",
+  "serviceId": "^https://gitlab.prz.local/users/auth/openid_connect/callback.*",
+  "name": "GitLab CE",
+  "id": 1001,
+  "evaluationOrder": 10,
+  "bypassApprovalPrompt": true,
+  "userProfileViewType": "FLAT",
+  "supportedGrantTypes": [
+    "java.util.HashSet",
+    [ "authorization_code", "refresh_token" ]
+  ],
+  "supportedResponseTypes": [
+    "java.util.HashSet",
+    [ "code" ]
+  ],
+  "scopes": [
+    "java.util.HashSet",
+    [ "openid", "profile", "email" ]
+  ]
+}

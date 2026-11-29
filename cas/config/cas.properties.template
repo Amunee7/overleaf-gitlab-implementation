@@ -1,0 +1,36 @@
+server.port=8085
+server.servlet.context-path=/cas
+server.ssl.enabled=false
+server.forward-headers-strategy=native
+
+cas.server.name=https://cas.prz.local
+cas.server.prefix=${cas.server.name}/cas
+
+# Konta testowe (cyfry na początku -> student, litery -> staff)
+cas.authn.accept.users=177074@stud.prz.edu.pl::${CAS_TEST_PASSWORD},jk@prz.edu.pl::${CAS_TEST_PASSWORD}
+
+# Dynamiczne wyliczanie roli (student / staff) oraz atrybutów profilu
+cas.authn.attribute-repository.groovy[0].location=file:/etc/cas/config/roles.groovy
+
+# Rejestr usług w plikach JSON
+cas.service-registry.json.location=file:/etc/cas/services
+
+# OpenID Connect
+cas.authn.oidc.core.issuer=https://cas.prz.local/cas/oidc
+cas.authn.oidc.jwks.file-system.jwks-file=file:/etc/cas/config/keystore.jwks
+cas.authn.oidc.core.user-defined-scopes.profile=name,preferred_username,email,role
+
+spring.main.allow-bean-definition-overriding=true
+spring.main.allow-circular-references=true
+spring.mvc.pathmatch.matching-strategy=ant_path_matcher
+
+cas.tgc.same-site-policy=Lax
+cas.authn.oauth.session-replication.cookie.enabled=false
+
+# Stałe klucze szyfrowania i podpisywania sesji CAS/OAuth
+cas.webflow.crypto.signing.key=7gY31qotpG07RMFShoFCAAqA3mBPOSDm0iiuT8KI0nQgAtP-HkLEhmqjcJ4P5GB5mTNHxrIVLwhlxA-l5avlCw
+cas.webflow.crypto.encryption.key=8iIUxfap6qVFEkBUlHHZrA
+cas.tgc.crypto.signing.key=rXEx1B3XAjj3I4QkrC9Xlw9gAwor6Tm5s4rE9XA3AplsHxPYLNIlJwLsI5NygSWklsanlwQcmOJ9DHC906EWvg
+cas.tgc.crypto.encryption.key=RyLmx9MAFjq1-LabLdTSVvF_bjItO54dLO3lsWbfis9FUdgnJH1766TGnJ-XZ7QbcSYLI7FQbkcq4-N07YwOBQ
+cas.authn.oauth.crypto.signing.key=-1an-uPeZGlgveTvBR5bQWpUjtj0ub9Pi6_mM5DMNwTl2k4s4T9FFJC5-x_Wu-ruS0_kGURB_UhDLcnUlwHlLw
+cas.authn.oauth.crypto.encryption.key=MjXNe1nAZXeQdo1rnhLSR2HHt4MADbF3By0jESavWpPkWz-vM0U2sA5qqHR5JGRqyiwuzpkRvvprzzmZlVvPEQ

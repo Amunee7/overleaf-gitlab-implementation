@@ -1,0 +1,23 @@
+{
+  "@class": "org.apereo.cas.services.OidcRegisteredService",
+  "clientId": "overleaf-client",
+  "clientSecret": "${OVERLEAF_OIDC_CLIENT_SECRET}",
+  "serviceId": "^https://overleaf.prz.local/oidc/login/callback.*",
+  "name": "Overleaf Extended CE",
+  "id": 1002,
+  "evaluationOrder": 20,
+  "bypassApprovalPrompt": true,
+  "userProfileViewType": "FLAT",
+  "supportedGrantTypes": [
+    "java.util.HashSet",
+    [ "authorization_code", "refresh_token" ]
+  ],
+  "supportedResponseTypes": [
+    "java.util.HashSet",
+    [ "code" ]
+  ],
+  "scopes": [
+    "java.util.HashSet",
+    [ "openid", "profile", "email" ]
+  ]
+}
