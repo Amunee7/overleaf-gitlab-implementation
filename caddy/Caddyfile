@@ -1,0 +1,25 @@
+https://cas.prz.local {
+    tls internal
+    reverse_proxy 127.0.0.1:8085
+}
+
+https://gitlab.prz.local {
+    tls internal
+    reverse_proxy 127.0.0.1:8929 {
+        header_up X-Forwarded-Port 443
+    }
+}
+
+https://overleaf.prz.local {
+    tls internal
+
+    @sso_auto_login {
+        path /login
+        not query local=1
+    }
+    redir @sso_auto_login /oidc/login 302
+
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Forwarded-Port 443
+    }
+}

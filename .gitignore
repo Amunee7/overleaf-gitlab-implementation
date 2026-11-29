@@ -11,3 +11,14 @@ deploy.env
 backups/
 keycloak/import/prz-realm.json
 gitlab/docker-compose.override.yml
+bridge/docker-compose.override.yml
+bridge/.env
+
+# Pliki stanu, cache i sekrety uruchomieniowe
+bridge/__pycache__/
+*.swp
+caddy/caddy-root.crt
+gitlab/config/
+gitlab/data/
+gitlab/logs/
+keycloak/data/

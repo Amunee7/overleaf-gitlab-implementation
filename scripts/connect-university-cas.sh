@@ -6,7 +6,7 @@ ENV_FILE="${DEPLOY_DIR}/deploy.env"
 REALM="prz"
 
 if [[ ! -f "$ENV_FILE" ]]; then
-  echo "[BŁĄD] Brak pliku ${ENV_FILE}." >&2
+  echo "[BŁĄD] Brak pliku ${ENV_FILE}. Skopiuj deploy.env.example do deploy.env i uzupełnij zmienne." >&2
   exit 1
 fi
 
@@ -15,7 +15,8 @@ set -a
 . "$ENV_FILE"
 set +a
 
-KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-AdminPrz2026!}"
+SSO_BROKER_DOMAIN="${SSO_BROKER_DOMAIN:-}"
+KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-}"
 UNIV_IDP_ALIAS="${UNIV_IDP_ALIAS:-university-cas}"
 UNIV_IDP_PROTOCOL="${UNIV_IDP_PROTOCOL:-oidc}"
 UNIV_IDP_DISCOVERY_URL="${UNIV_IDP_DISCOVERY_URL:-}"
@@ -23,10 +24,22 @@ UNIV_IDP_CLIENT_ID="${UNIV_IDP_CLIENT_ID:-}"
 UNIV_IDP_CLIENT_SECRET="${UNIV_IDP_CLIENT_SECRET:-}"
 UNIV_FORCE_REDIRECT="${UNIV_FORCE_REDIRECT:-true}"
 
-if [[ -z "$UNIV_IDP_DISCOVERY_URL" || -z "$UNIV_IDP_CLIENT_ID" || -z "$UNIV_IDP_CLIENT_SECRET" ]]; then
-  echo "[BŁĄD] Uzupełnij w ${ENV_FILE} zmienne:" >&2
-  echo "  UNIV_IDP_DISCOVERY_URL, UNIV_IDP_CLIENT_ID, UNIV_IDP_CLIENT_SECRET" >&2
+missing=()
+[[ -z "$SSO_BROKER_DOMAIN" ]] && missing+=("SSO_BROKER_DOMAIN")
+[[ -z "$KEYCLOAK_ADMIN_PASSWORD" ]] && missing+=("KEYCLOAK_ADMIN_PASSWORD")
+[[ -z "$UNIV_IDP_DISCOVERY_URL" ]] && missing+=("UNIV_IDP_DISCOVERY_URL")
+[[ -z "$UNIV_IDP_CLIENT_ID" ]] && missing+=("UNIV_IDP_CLIENT_ID")
+[[ -z "$UNIV_IDP_CLIENT_SECRET" ]] && missing+=("UNIV_IDP_CLIENT_SECRET")
+
+if (( ${#missing[@]} > 0 )); then
+  echo "[BŁĄD] Uzupełnij w ${ENV_FILE} wymagane zmienne: ${missing[*]}" >&2
   exit 1
+fi
+
+KEYCLOAK_DC="${DEPLOY_DIR}/keycloak/docker-compose.yml"
+if [[ -f "$KEYCLOAK_DC" ]]; then
+  sed -i -E "s|^([[:space:]]*KC_HOSTNAME:[[:space:]]*).*|\1\"https://${SSO_BROKER_DOMAIN}\"|" "$KEYCLOAK_DC"
+  docker compose -f "$KEYCLOAK_DC" up -d
 fi
 
 if ! docker ps --format '{{.Names}}' | grep -qx 'keycloak'; then
@@ -35,12 +48,18 @@ if ! docker ps --format '{{.Names}}' | grep -qx 'keycloak'; then
 fi
 
 KCADM="docker exec -i keycloak /opt/keycloak/bin/kcadm.sh"
-echo "==> [1/4] Logowanie do CLI administracyjnego Keycloak..."
-$KCADM config credentials \
-  --server http://localhost:8080 \
-  --realm master \
-  --user admin \
-  --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null
+
+echo "==> [1/4] Oczekiwanie na gotowość API Keycloak i logowanie administratora..."
+for _ in $(seq 1 30); do
+  if $KCADM config credentials \
+    --server http://localhost:8080 \
+    --realm master \
+    --user admin \
+    --password "${KEYCLOAK_ADMIN_PASSWORD}" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
 
 echo "==> [2/4] Pobieranie metadanych OIDC z ${UNIV_IDP_DISCOVERY_URL}..."
 META_JSON="$(curl -fsSL "$UNIV_IDP_DISCOVERY_URL")"
@@ -84,7 +103,6 @@ else
 fi
 
 echo "==> [4/4] Konfiguracja przezroczystego przekierowania (bez ekranu pośredniego Keycloak)..."
-# 1. Wyłączenie ekranu 'Review Profile' przy pierwszym logowaniu z uczelni
 FBL_EXECS="$($KCADM get "authentication/flows/first%20broker%20login/executions" -r "${REALM}")"
 REVIEW_ID="$(python3 -c '
 import sys, json
@@ -98,7 +116,6 @@ if [[ -n "$REVIEW_ID" ]]; then
     -b "{\"id\":\"${REVIEW_ID}\",\"requirement\":\"DISABLED\"}" >/dev/null
 fi
 
-# 2. Ustawienie domyślnego IdP w Identity Provider Redirector (natychmiastowy skok na CAS uczelni)
 if [[ "$UNIV_FORCE_REDIRECT" == "true" ]]; then
   BROWSER_EXECS="$($KCADM get "authentication/flows/browser/executions" -r "${REALM}")"
   REDIR_INFO="$(python3 -c '
@@ -124,6 +141,6 @@ for e in json.load(sys.stdin):
 fi
 
 echo ""
-echo "Gotowe. Keycloak przekierowuje teraz ruch bezpośrednio na uczelniany CAS (${ISSUER_URL})."
-echo "Adres zwrotny (Redirect URI) do przekazania administratorom uczelni:"
-echo "  ${KC_HOSTNAME:-https://cas.prz.local}/realms/${REALM}/broker/${UNIV_IDP_ALIAS}/endpoint"
+echo "Gotowe. Broker SSO przekierowuje ruch bezpośrednio na uczelniany CAS (${ISSUER_URL})."
+echo "Adres zwrotny (Redirect URI) do zarejestrowania po stronie uczelnianego CAS:"
+echo "  https://${SSO_BROKER_DOMAIN}/realms/${REALM}/broker/${UNIV_IDP_ALIAS}/endpoint"
