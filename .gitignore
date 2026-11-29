@@ -9,3 +9,5 @@
 deploy.env
 .gitlab-admin-token
 backups/
+keycloak/import/prz-realm.json
+gitlab/docker-compose.override.yml

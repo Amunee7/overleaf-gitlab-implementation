@@ -2,16 +2,12 @@ services:
   gitlab:
     image: ${GITLAB_IMAGE}
     container_name: gitlab
-    extra_hosts:
-      - "cas.prz.local:192.168.48.144"
-      - "gitlab.prz.local:192.168.48.144"
-      - "overleaf.prz.local:192.168.48.144"
     restart: always
     hostname: 'gitlab'
     environment:
       GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD}
       GITLAB_OMNIBUS_CONFIG: |
-        external_url 'https://gitlab.prz.local'
+        external_url 'https://${GITLAB_DOMAIN}'
         nginx['listen_port'] = 8929
         nginx['listen_https'] = false
         gitlab_rails['gitlab_shell_ssh_port'] = 2224
@@ -28,21 +24,21 @@ services:
               name: 'openid_connect',
               scope: ['openid', 'profile', 'email'],
               response_type: 'code',
-              issuer: 'https://cas.prz.local/realms/prz',
+              issuer: 'https://${SSO_BROKER_DOMAIN}/realms/prz',
               discovery: false,
               uid_field: 'preferred_username',
               client_options: {
                 identifier: 'gitlab-client',
                 secret: '${GITLAB_OIDC_CLIENT_SECRET}',
-                redirect_uri: 'https://gitlab.prz.local/users/auth/openid_connect/callback',
+                redirect_uri: 'https://${GITLAB_DOMAIN}/users/auth/openid_connect/callback',
                 scheme: 'https',
                 host: '${PUBLIC_HOST}',
                 port: 443,
-                authorization_endpoint: 'https://cas.prz.local/realms/prz/protocol/openid-connect/auth',
-                token_endpoint: 'https://cas.prz.local/realms/prz/protocol/openid-connect/token',
-                userinfo_endpoint: 'https://cas.prz.local/realms/prz/protocol/openid-connect/userinfo',
-                jwks_uri: 'https://cas.prz.local/realms/prz/protocol/openid-connect/certs',
-                end_session_endpoint: 'https://cas.prz.local/realms/prz/protocol/openid-connect/logout'
+                authorization_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/auth',
+                token_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/token',
+                userinfo_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/userinfo',
+                jwks_uri: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/certs',
+                end_session_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/logout'
               }
             }
           }
