@@ -62,6 +62,9 @@ cp "$ENV_FILE" "$GITLAB_DIR/.env"
 cp "$ENV_FILE" "$REPO_DIR/bridge/.env"
 (cd "$REPO_DIR/bridge" && docker compose up -d --build)
 
+cp "$ENV_FILE" "$REPO_DIR/cas/.env"
+(cd "$REPO_DIR/cas" && docker compose up -d --build)
+
 "$REPO_DIR/scripts/bootstrap.sh"
 
 ( crontab -l 2>/dev/null | grep -v 'scripts/backup.sh' ; \

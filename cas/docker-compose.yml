@@ -23,7 +23,8 @@ services:
         sed -e "s|\$${OVERLEAF_OIDC_CLIENT_SECRET}|$${OVERLEAF_OIDC_CLIENT_SECRET}|g" \
             /etc/cas/templates/services/Overleaf-1002.json.template > /etc/cas/services/Overleaf-1002.json &&
         cp /etc/cas/templates/roles.groovy /etc/cas/config/roles.groovy &&
-        cp /etc/cas/templates/services/GitLab-1001.json /etc/cas/services/GitLab-1001.json &&
+        sed -e "s|\$${GITLAB_OIDC_CLIENT_SECRET}|$${GITLAB_OIDC_CLIENT_SECRET}|g" \
+            /etc/cas/templates/services/GitLab-1001.json.template > /etc/cas/services/GitLab-1001.json &&
         exec java -jar /app/cas.war \
           --spring.config.import=file:/etc/cas/config/cas.properties \
           --spring.main.allow-bean-definition-overriding=true \
