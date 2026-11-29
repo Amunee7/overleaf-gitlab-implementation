@@ -24,6 +24,7 @@ BASE_DIR = Path("/var/lib/bridge")
 WORK_DIR = BASE_DIR / "repos"
 MAPPINGS_FILE = BASE_DIR / "mappings.json"
 OVERLEAF_TOKENS_FILE = BASE_DIR / "overleaf_tokens.json"
+GITLAB_TOKENS_FILE = BASE_DIR / "gitlab_tokens.json"
 
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 sync_lock = threading.Lock()
@@ -80,8 +81,7 @@ def load_mappings() -> list[dict]:
 
 MAPPINGS: list[dict] = load_mappings()
 OVERLEAF_TOKENS: dict[str, dict] = load_json_file(OVERLEAF_TOKENS_FILE, {})
-
-
+GITLAB_TOKENS: dict[str, dict] = load_json_file(GITLAB_TOKENS_FILE, {})
 class MappingCreate(BaseModel):
     id: str
     overleaf_url: str
@@ -159,15 +159,69 @@ def gitlab_headers() -> dict:
     return {"PRIVATE-TOKEN": GITLAB_API_TOKEN}
 
 
-def auth_gitlab_clone_url(http_url: str) -> str:
-    parsed = urlparse(http_url)
-    return f"{parsed.scheme}://oauth2:{GITLAB_API_TOKEN}@{parsed.netloc}{parsed.path}"
+def get_or_create_gitlab_user_token(mapping: dict) -> str:
+    gitlab_path = mapping.get("gitlab_path", "")
+    username = gitlab_path.split("/", 1)[0] if "/" in gitlab_path else ""
+    owner_email = mapping.get("owner_email", "")
+    cache_key = username or owner_email
+
+    now = datetime.now(timezone.utc)
+    if cache_key and cache_key in GITLAB_TOKENS:
+        cached = GITLAB_TOKENS[cache_key]
+        try:
+            exp = datetime.fromisoformat(cached["expires_at"])
+            if exp > now + timedelta(days=7):
+                return cached["token"]
+        except Exception:
+            pass
+
+    if not cache_key:
+        return GITLAB_API_TOKEN
+
+    base = gitlab_base_url()
+    headers = gitlab_headers()
+    with httpx.Client(timeout=15.0) as client:
+        params = {"username": username} if username else {"search": owner_email}
+        r_user = client.get(f"{base}/api/v4/users", params=params, headers=headers)
+        r_user.raise_for_status()
+        users = r_user.json()
+        if not users:
+            return GITLAB_API_TOKEN
+        gl_user_id = users[0]["id"]
+
+        expires_date = (now + timedelta(days=360)).strftime("%Y-%m-%d")
+        r_tok = client.post(
+            f"{base}/api/v4/users/{gl_user_id}/impersonation_tokens",
+            json={
+                "name": f"overleaf-bridge-{int(now.timestamp())}",
+                "scopes": ["write_repository"],
+                "expires_at": expires_date,
+            },
+            headers=headers,
+        )
+        r_tok.raise_for_status()
+        token = r_tok.json()["token"]
+
+    GITLAB_TOKENS[cache_key] = {
+        "token": token,
+        "expires_at": (now + timedelta(days=360)).isoformat(),
+    }
+    save_json_file(GITLAB_TOKENS_FILE, GITLAB_TOKENS)
+    return token
+def auth_gitlab_clone_url(mapping: dict) -> str:
+    token = get_or_create_gitlab_user_token(mapping)
+    parsed = urlparse(mapping["gitlab_url"])
+    return f"{parsed.scheme}://oauth2:{token}@{parsed.netloc}{parsed.path}"
 
 
 def mask_secrets(text: str) -> str:
     out = text
     if GITLAB_API_TOKEN:
         out = out.replace(GITLAB_API_TOKEN, "***")
+    for entry in GITLAB_TOKENS.values():
+        tok = entry.get("token")
+        if tok:
+            out = out.replace(tok, "***")
     out = re.sub(r"olp_[A-Za-z0-9]{10,}", "olp_***", out)
     return out
 
@@ -183,7 +237,7 @@ def sync_pair(mapping: dict) -> dict:
     with sync_lock:
         repo_dir = WORK_DIR / mapping["id"]
         overleaf_remote = build_overleaf_remote_url(mapping)
-        gitlab_remote = auth_gitlab_clone_url(mapping["gitlab_url"])
+        gitlab_remote = auth_gitlab_clone_url(mapping)
 
         if not repo_dir.exists():
             repo_dir.mkdir(parents=True)
@@ -200,22 +254,32 @@ def sync_pair(mapping: dict) -> dict:
         run_git(["fetch", "gitlab"], repo_dir)
         branches = run_git(["branch", "-a"], repo_dir)
 
-        if "remotes/overleaf/main" in branches:
+        has_ol = "remotes/overleaf/main" in branches
+        has_gl = "remotes/gitlab/main" in branches
+
+        if has_ol and has_gl:
+            ol_sha = run_git(["rev-parse", "overleaf/main"], repo_dir)
+            gl_sha = run_git(["rev-parse", "gitlab/main"], repo_dir)
+            if ol_sha == gl_sha:
+                return {"status": "up_to_date", "id": mapping["id"], "commit": ol_sha[:7]}
+
+        if has_ol:
             run_git(["checkout", "-B", "main", "overleaf/main"], repo_dir)
-            if "remotes/gitlab/main" in branches:
+            if has_gl:
                 try:
                     run_git(["merge", "gitlab/main", "--allow-unrelated-histories", "--no-edit"], repo_dir)
                 except RuntimeError as e:
                     run_git(["merge", "--abort"], repo_dir)
                     return {"status": "conflict", "detail": str(e)}
-        elif "remotes/gitlab/main" in branches:
+        elif has_gl:
             run_git(["checkout", "-B", "main", "gitlab/main"], repo_dir)
         else:
             return {"status": "empty", "detail": "Oba repozytoria są puste"}
 
         run_git(["push", "overleaf", "main:main"], repo_dir)
         run_git(["push", "gitlab", "main:main"], repo_dir)
-        return {"status": "synced", "id": mapping["id"]}
+        head_sha = run_git(["rev-parse", "HEAD"], repo_dir)
+        return {"status": "synced", "id": mapping["id"], "commit": head_sha[:7]}
 
 
 def ensure_gitlab_project(client: httpx.Client, owner_id: str, owner_email: str, project_id: str, project_name: str) -> dict | None:
@@ -264,14 +328,12 @@ def ensure_gitlab_project(client: httpx.Client, owner_id: str, owner_email: str,
 
     return {
         "id": project_id,
-        "overleaf_url": f"{OVERLEAF_GIT_INTERNAL_URL}/{project_id}/",
+        "overleaf_url": f"{OVERLEAF_GIT_INTERNAL_URL}/{project_id}",
         "gitlab_url": proj_data["http_url_to_repo"],
         "gitlab_path": full_path,
         "owner_email": owner_email,
         "owner_id": owner_id,
     }
-
-
 def discover_new_overleaf_projects() -> list[dict]:
     if not GITLAB_DOMAIN or not GITLAB_API_TOKEN:
         return []
