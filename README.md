@@ -13,8 +13,8 @@
 ---
 
 ## Wymagania maszyny wirtualnej
-- Zalecane min. **12 GB RAM** oraz **60 GB** przestrzeni dyskowej. (Na razie brakuje optymalizacji.
-- **Rozwiązywanie nazw (środowisko lokalne / labowe):** wpis w `/etc/hosts` na komputerze klienckim wskazujący na IP maszyny wirtualnej dla domen `overleaf.prz.local`, `gitlab.prz.local` oraz `cas.prz.local`.
+- Zalecane min. **12 GB RAM** oraz **60 GB** przestrzeni dyskowej. (Na razie brakuje optymalizacji, możliwe jest usunięcie kilku elementów obrazów dockera, szczególnie GitLaba).
+- **Rozwiązywanie nazw (środowisko lokalne / labowe):** wpis w `/etc/hosts` na komputerze klienckim wskazujący na IP maszyny wirtualnej dla domen.
 
 ---
 
@@ -38,7 +38,7 @@
 
 ## Wdrożenie na czystej maszynie (Disaster Recovery)
 
-1. **Przygotuj system i repozytorium** (klonuj wyłącznie do `~/overleaf-gitlab-deploy`, **nie** do `~/overleaf-toolkit`):
+1. **Przygotuj system i repozytorium**:
 
    ```bash
    sudo apt-get update && sudo apt-get install -y git docker.io docker-compose-v2
@@ -70,20 +70,8 @@
 
    Skrypt automatycznie wyeksportuje certyfikat CA Caddy, pobierze obrazy, poczeka na status `healthy` GitLaba, wygeneruje `GITLAB_API_TOKEN`, zarejestruje globalny System Hook i uruchomi mostek synchronizacji. Hasło startowe konta `root` w GitLabie znajduje się w pliku `deploy.env` (`GITLAB_ROOT_PASSWORD`).
 
----
-
-## Synchronizacja projektów Overleaf $\leftrightarrow$ GitLab
-
-Parowanie projektów odbywa się **bezobsługowo** (nie trzeba ręcznie generować tokenów w UI Overleafa ani tworzyć pustych repozytoriów w GitLabie):
-
-1. Zaloguj się przez SSO do Overleafa  oraz co najmniej raz do GitLaba, aby utworzyło się Twoje konto użytkownika.
-2. Utwórz nowy projekt w Overleafie.
-3. W ciągu **10 sekund** mostek wykryje projekt w MongoDB i utworzy prywatne repozytorium `<nazwa-projektu>-<id6>` na Twoim koncie w GitLabie.
-4. Pliki z edytora Overleaf pojawiają się w GitLabie automatycznie po zrzucie kolejki `project-history` (maksymalnie do **1 minuty** lub natychmiast po utworzeniu etykiety w panelu **History**). Zmiany wypchnięte do GitLaba trafiają do Overleafa **natychmiast** przez webhook.
 
 ---
-
-## Zarządzanie usługami, diagnostyka i kopie zapasowe
 
 
 ### Ręczne uruchomienie lub przeładowanie usług po zmianach
@@ -96,24 +84,6 @@ Parowanie projektów odbywa się **bezobsługowo** (nie trzeba ręcznie generowa
 (cd ~/overleaf-gitlab-deploy/bridge && docker compose --env-file ../deploy.env up -d --build)
 ```
 
-### Diagnostyka mostka synchronizacji (`overleaf-gitlab-bridge`)
-
-```bash
-# Podgląd logów pracy mostka na żywo
-docker logs -f overleaf-gitlab-bridge
-
-# Lista wszystkich wykrytych i powiązanych projektów
-curl -s [http://127.0.0.1:8090/mappings](http://127.0.0.1:8090/mappings) | python3 -m json.tool
-
-# Ręczne wymuszenie wykrycia nowych projektów z Overleafa
-curl -s -X POST [http://127.0.0.1:8090/discover](http://127.0.0.1:8090/discover)
-
-# Ręczne wymuszenie synchronizacji konkretnego projektu (24-znakowe ID z URL Overleafa)
-curl -s -X POST [http://127.0.0.1:8090/sync/](http://127.0.0.1:8090/sync/)<ID_PROJEKTU_OVERLEAF>
-
-# Natychmiastowy zrzut kolejki historii edytora Overleafa (bez czekania na 1-minutowy cron)
-docker exec sharelatex /overleaf/cron/project-history-periodic-flush.sh
-```
 
 ### Kopie zapasowe i aktualizacja konfiguracji w repozytorium
 
