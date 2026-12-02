@@ -10,7 +10,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from bson import ObjectId
@@ -82,6 +82,9 @@ def load_mappings() -> list[dict]:
 MAPPINGS: list[dict] = load_mappings()
 OVERLEAF_TOKENS: dict[str, dict] = load_json_file(OVERLEAF_TOKENS_FILE, {})
 GITLAB_TOKENS: dict[str, dict] = load_json_file(GITLAB_TOKENS_FILE, {})
+MEMBER_SYNC_CACHE: dict[str, dict[int, int]] = {}
+
+
 class MappingCreate(BaseModel):
     id: str
     overleaf_url: str
@@ -208,6 +211,8 @@ def get_or_create_gitlab_user_token(mapping: dict) -> str:
     }
     save_json_file(GITLAB_TOKENS_FILE, GITLAB_TOKENS)
     return token
+
+
 def auth_gitlab_clone_url(mapping: dict) -> str:
     token = get_or_create_gitlab_user_token(mapping)
     parsed = urlparse(mapping["gitlab_url"])
@@ -398,9 +403,136 @@ def ensure_gitlab_project(client: httpx.Client, owner_id: str, user_doc: dict, p
         "overleaf_url": f"{OVERLEAF_GIT_INTERNAL_URL}/{project_id}",
         "gitlab_url": proj_data["http_url_to_repo"],
         "gitlab_path": full_path,
+        "gitlab_project_id": proj_data["id"],
         "owner_email": owner_email,
         "owner_id": owner_id,
     }
+
+
+def resolve_gitlab_project_id(client: httpx.Client, mapping: dict) -> int | None:
+    if mapping.get("gitlab_project_id"):
+        return int(mapping["gitlab_project_id"])
+
+    gitlab_path = mapping.get("gitlab_path", "")
+    if not gitlab_path:
+        parsed = urlparse(mapping.get("gitlab_url", ""))
+        gitlab_path = re.sub(r"\.git$", "", parsed.path.lstrip("/"))
+    if not gitlab_path:
+        return None
+
+    base = gitlab_base_url()
+    headers = gitlab_headers()
+    encoded = quote(gitlab_path, safe="")
+    r_proj = client.get(f"{base}/api/v4/projects/{encoded}", headers=headers)
+    if r_proj.status_code != 200:
+        return None
+
+    gl_proj_id = int(r_proj.json()["id"])
+    mapping["gitlab_project_id"] = gl_proj_id
+    save_json_file(MAPPINGS_FILE, MAPPINGS)
+    return gl_proj_id
+
+
+def sync_project_members_for_mapping(client: httpx.Client, db, mapping: dict, force: bool = False) -> None:
+    pid = mapping["id"]
+    proj = db.projects.find_one(
+        {"_id": ObjectId(pid)},
+        {"owner_ref": 1, "collaberator_refs": 1, "readOnly_refs": 1},
+    )
+    if not proj:
+        return
+
+    owner_ref = proj.get("owner_ref")
+    owner_gl_id: int | None = None
+    if owner_ref:
+        owner_doc = db.users.find_one({"_id": ObjectId(str(owner_ref))}, {"email": 1, "first_name": 1, "last_name": 1})
+        if owner_doc:
+            gl_owner = ensure_gitlab_user(client, owner_doc)
+            if gl_owner:
+                owner_gl_id = int(gl_owner["id"])
+
+    # 20 = Reporter (tylko odczyt), 30 = Developer (odczyt, klonowanie, gałęzie, MR)
+    desired_roles: dict[int, int] = {}
+    role_sources = [
+        (proj.get("readOnly_refs") or [], 20),
+        (proj.get("collaberator_refs") or [], 30),
+    ]
+    for user_refs, access_level in role_sources:
+        for ref in user_refs:
+            user_doc = db.users.find_one(
+                {"_id": ObjectId(str(ref))},
+                {"email": 1, "first_name": 1, "last_name": 1},
+            )
+            if not user_doc:
+                continue
+            gl_user = ensure_gitlab_user(client, user_doc)
+            if not gl_user:
+                continue
+            gl_uid = int(gl_user["id"])
+            if owner_gl_id and gl_uid == owner_gl_id:
+                continue
+            desired_roles[gl_uid] = access_level
+
+    if not force and MEMBER_SYNC_CACHE.get(pid) == desired_roles:
+        return
+
+    gl_proj_id = resolve_gitlab_project_id(client, mapping)
+    if not gl_proj_id:
+        return
+
+    base = gitlab_base_url()
+    headers = gitlab_headers()
+    r_members = client.get(f"{base}/api/v4/projects/{gl_proj_id}/members", headers=headers)
+    r_members.raise_for_status()
+    current_members = {
+        int(m["id"]): int(m["access_level"])
+        for m in r_members.json()
+        if not owner_gl_id or int(m["id"]) != owner_gl_id
+    }
+
+    for gl_uid, target_level in desired_roles.items():
+        if gl_uid not in current_members:
+            r_add = client.post(
+                f"{base}/api/v4/projects/{gl_proj_id}/members",
+                json={"user_id": gl_uid, "access_level": target_level},
+                headers=headers,
+            )
+            r_add.raise_for_status()
+            print(f"[MEMBER-SYNC] Dodano user_id={gl_uid} (role={target_level}) do {mapping.get('gitlab_path', pid)}")
+        elif current_members[gl_uid] != target_level:
+            r_upd = client.put(
+                f"{base}/api/v4/projects/{gl_proj_id}/members/{gl_uid}",
+                json={"access_level": target_level},
+                headers=headers,
+            )
+            r_upd.raise_for_status()
+            print(f"[MEMBER-SYNC] Zaktualizowano rolę user_id={gl_uid} -> {target_level} w {mapping.get('gitlab_path', pid)}")
+
+    for gl_uid in current_members:
+        if gl_uid not in desired_roles:
+            r_del = client.delete(
+                f"{base}/api/v4/projects/{gl_proj_id}/members/{gl_uid}",
+                headers=headers,
+            )
+            r_del.raise_for_status()
+            print(f"[MEMBER-SYNC] Usunięto user_id={gl_uid} z {mapping.get('gitlab_path', pid)}")
+
+    MEMBER_SYNC_CACHE[pid] = dict(desired_roles)
+
+
+def sync_all_project_members() -> None:
+    if not GITLAB_DOMAIN or not GITLAB_API_TOKEN or not MAPPINGS:
+        return
+
+    db = get_mongo_db()
+    with httpx.Client(timeout=15.0) as client:
+        for m in list(MAPPINGS):
+            try:
+                sync_project_members_for_mapping(client, db, m)
+            except Exception as e:
+                print(f"[MEMBER-SYNC ERROR] {m['id']}: {e}")
+
+
 def discover_new_overleaf_projects() -> list[dict]:
     if not GITLAB_DOMAIN or not GITLAB_API_TOKEN:
         return []
@@ -429,6 +561,10 @@ def discover_new_overleaf_projects() -> list[dict]:
                 known_ids.add(pid)
                 created.append(mapping)
                 print(f"[AUTO-PROVISION] Połączono projekt Overleaf '{proj.get('name')}' ({pid}) -> {mapping['gitlab_path']}")
+                try:
+                    sync_project_members_for_mapping(client, db, mapping, force=True)
+                except Exception as e:
+                    print(f"[MEMBER-SYNC ERROR] {pid}: {e}")
     return created
 
 
@@ -464,6 +600,9 @@ def trigger_sync(mapping_id: str):
     for m in MAPPINGS:
         if m["id"] == mapping_id:
             try:
+                db = get_mongo_db()
+                with httpx.Client(timeout=15.0) as client:
+                    sync_project_members_for_mapping(client, db, m, force=True)
                 return sync_pair(m)
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
@@ -491,6 +630,7 @@ def background_poller():
         try:
             provision_gitlab_users_from_overleaf()
             discover_new_overleaf_projects()
+            sync_all_project_members()
         except Exception as e:
             print(f"[DISCOVERY ERROR] {e}")
 
