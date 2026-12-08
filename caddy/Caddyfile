@@ -1,16 +1,16 @@
-https://cas.prz.local {
+https://{$SSO_BROKER_DOMAIN} {
     tls internal
     reverse_proxy 127.0.0.1:8085
 }
 
-https://gitlab.prz.local {
+https://{GITLAB_DOMAIN} {
     tls internal
     reverse_proxy 127.0.0.1:8929 {
         header_up X-Forwarded-Port 443
     }
 }
 
-https://overleaf.prz.local {
+https://{OVERLEAF_DOMAIN} {
     tls internal
 
     @sso_auto_login {

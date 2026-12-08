@@ -4,6 +4,12 @@ services:
     container_name: caddy-proxy
     restart: always
     network_mode: host
+    env_file:
+      - ../deploy.env
+    environment:
+      - SSO_BROKER_DOMAIN=${SSO_BROKER_DOMAIN:?Ustaw zmienna SSO_BROKER_DOMAIN w deploy.env}
+      - GITLAB_DOMAIN=${GITLAB_DOMAIN:?Ustaw zmienna GITLAB_DOMAIN w deploy.env}
+      - OVERLEAF_DOMAIN=${OVERLEAF_DOMAIN:?Ustaw zmienna OVERLEAF_DOMAIN w deploy.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
