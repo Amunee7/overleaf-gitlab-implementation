@@ -238,7 +238,25 @@ def run_git(args: list[str], cwd: Path) -> str:
     return res.stdout.strip()
 
 
-def sync_pair(mapping: dict) -> dict:
+def _resolve_remaining_conflicts(repo_dir, strategy_opt: str) -> None:
+    """Domyka konflikty typu modify/delete, których nie rozwiązuje flaga -X ours/theirs."""
+    unmerged = run_git(["diff", "--name-only", "--diff-filter=U"], repo_dir).splitlines()
+    for path in unmerged:
+        path = path.strip()
+        if not path:
+            continue
+        try:
+            run_git(["checkout", f"--{strategy_opt}", "--", path], repo_dir)
+            run_git(["add", "--", path], repo_dir)
+        except RuntimeError:
+            run_git(["rm", "-f", "--", path], repo_dir)
+    run_git(["commit", "--no-edit"], repo_dir)
+
+
+def sync_pair(mapping: dict, max_retries: int = 3) -> dict:
+    policy = os.getenv("CONFLICT_POLICY", "overleaf").strip().lower()
+    strategy_opt = "theirs" if policy == "gitlab" else "ours"
+
     with sync_lock:
         repo_dir = WORK_DIR / mapping["id"]
         overleaf_remote = build_overleaf_remote_url(mapping)
@@ -252,39 +270,98 @@ def sync_pair(mapping: dict) -> dict:
         else:
             run_git(["remote", "set-url", "overleaf", overleaf_remote], repo_dir)
             run_git(["remote", "set-url", "gitlab", gitlab_remote], repo_dir)
+
         run_git(["config", "user.name", "Overleaf GitLab Bridge"], repo_dir)
         run_git(["config", "user.email", "bridge@prz.local"], repo_dir)
 
-        run_git(["fetch", "overleaf"], repo_dir)
-        run_git(["fetch", "gitlab"], repo_dir)
-        branches = run_git(["branch", "-a"], repo_dir)
+        if (repo_dir / ".git" / "MERGE_HEAD").exists():
+            run_git(["merge", "--abort"], repo_dir)
 
-        has_ol = "remotes/overleaf/main" in branches
-        has_gl = "remotes/gitlab/main" in branches
+        last_error = ""
+        for attempt in range(1, max_retries + 1):
+            run_git(["fetch", "overleaf"], repo_dir)
+            run_git(["fetch", "gitlab"], repo_dir)
+            branches = run_git(["branch", "-a"], repo_dir)
 
-        if has_ol and has_gl:
-            ol_sha = run_git(["rev-parse", "overleaf/main"], repo_dir)
-            gl_sha = run_git(["rev-parse", "gitlab/main"], repo_dir)
-            if ol_sha == gl_sha:
-                return {"status": "up_to_date", "id": mapping["id"], "commit": ol_sha[:7]}
+            has_ol = "remotes/overleaf/main" in branches
+            has_gl = "remotes/gitlab/main" in branches
 
-        if has_ol:
-            run_git(["checkout", "-B", "main", "overleaf/main"], repo_dir)
-            if has_gl:
-                try:
-                    run_git(["merge", "gitlab/main", "--allow-unrelated-histories", "--no-edit"], repo_dir)
-                except RuntimeError as e:
-                    run_git(["merge", "--abort"], repo_dir)
-                    return {"status": "conflict", "detail": str(e)}
-        elif has_gl:
-            run_git(["checkout", "-B", "main", "gitlab/main"], repo_dir)
-        else:
-            return {"status": "empty", "detail": "Oba repozytoria są puste"}
+            if has_ol and has_gl:
+                ol_sha = run_git(["rev-parse", "overleaf/main"], repo_dir)
+                gl_sha = run_git(["rev-parse", "gitlab/main"], repo_dir)
+                if ol_sha == gl_sha:
+                    return {"status": "up_to_date", "id": mapping["id"], "commit": ol_sha[:7]}
 
-        run_git(["push", "overleaf", "main:main"], repo_dir)
-        run_git(["push", "gitlab", "main:main"], repo_dir)
-        head_sha = run_git(["rev-parse", "HEAD"], repo_dir)
-        return {"status": "synced", "id": mapping["id"], "commit": head_sha[:7]}
+            conflict_backup_branch = None
+
+            if has_ol:
+                run_git(["checkout", "-B", "main", "overleaf/main"], repo_dir)
+                if has_gl:
+                    try:
+                        run_git(
+                            ["merge", "gitlab/main", "--allow-unrelated-histories", "--no-edit"],
+                            repo_dir,
+                        )
+                    except RuntimeError:
+                        run_git(["merge", "--abort"], repo_dir)
+
+                        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                        suffix = f"-r{attempt}" if attempt > 1 else ""
+                        losing_side = "overleaf" if policy == "gitlab" else "gitlab"
+                        conflict_backup_branch = f"conflict/{losing_side}-{ts}{suffix}"
+                        run_git(
+                            ["push", "gitlab", f"{losing_side}/main:refs/heads/{conflict_backup_branch}"],
+                            repo_dir,
+                        )
+
+                        try:
+                            run_git(
+                                [
+                                    "merge",
+                                    "gitlab/main",
+                                    "-X",
+                                    strategy_opt,
+                                    "--allow-unrelated-histories",
+                                    "--no-edit",
+                                ],
+                                repo_dir,
+                            )
+                        except RuntimeError:
+                            _resolve_remaining_conflicts(repo_dir, strategy_opt)
+
+            elif has_gl:
+                run_git(["checkout", "-B", "main", "gitlab/main"], repo_dir)
+            else:
+                return {"status": "empty", "detail": "Oba repozytoria są puste"}
+
+            try:
+                run_git(["push", "overleaf", "main:main"], repo_dir)
+                run_git(["push", "gitlab", "main:main"], repo_dir)
+                head_sha = run_git(["rev-parse", "HEAD"], repo_dir)
+
+                result = {
+                    "status": "synced_with_conflict_backup" if conflict_backup_branch else "synced",
+                    "id": mapping["id"],
+                    "commit": head_sha[:7],
+                }
+                if conflict_backup_branch:
+                    result["backup_branch"] = conflict_backup_branch
+                    result["winner"] = policy
+                return result
+
+            except RuntimeError as e:
+                last_error = str(e)
+                err_lower = last_error.lower()
+                is_race = any(
+                    msg in err_lower
+                    for msg in ("non-fast-forward", "fetch first", "failed to push", "rejected")
+                )
+                if is_race and attempt < max_retries:
+                    time.sleep(1.0 * attempt)
+                    continue
+                raise
+
+        return {"status": "error", "id": mapping["id"], "detail": last_error}
 
 
 def sanitize_gitlab_username(email: str) -> str:
