@@ -703,20 +703,66 @@ async def gitlab_webhook(request: Request):
 
 
 def background_poller():
+    poll_interval = int(os.getenv("POLL_INTERVAL", "30"))
+    project_delay = float(os.getenv("POLL_PROJECT_DELAY", "2.0"))
+    backoff_base = int(os.getenv("POLL_429_BACKOFF", "60"))
+    backoff_max = int(os.getenv("POLL_429_BACKOFF_MAX", "300"))
+    rate_limit_hits = 0
+
     while True:
         try:
             provision_gitlab_users_from_overleaf()
             discover_new_overleaf_projects()
             sync_all_project_members()
         except Exception as e:
-            print(f"[DISCOVERY ERROR] {e}")
+            print(f"[DISCOVERY ERROR] {e}", flush=True)
 
-        for m in list(MAPPINGS):
+        mappings = list(MAPPINGS)
+        hit_rate_limit = False
+        up_to_date = 0
+        synced = 0
+        errors = 0
+
+        for idx, m in enumerate(mappings):
             try:
-                sync_pair(m)
+                res = sync_pair(m)
+                status = res.get("status") if isinstance(res, dict) else None
+                if status == "up_to_date":
+                    up_to_date += 1
+                elif status in ("synced", "synced_with_conflict_backup"):
+                    synced += 1
+                    print(f"[POLLER] {m['id']}: {res}", flush=True)
+                elif status is not None:
+                    print(f"[POLLER] {m['id']}: {res}", flush=True)
             except Exception as e:
-                print(f"[POLLER ERROR] {m['id']}: {e}")
-        time.sleep(10)
+                errors += 1
+                err_text = str(e)
+                print(f"[POLLER ERROR] {m['id']}: {err_text}", flush=True)
+                if "429" in err_text or "rate limit" in err_text.lower():
+                    hit_rate_limit = True
+                    rate_limit_hits += 1
+                    break
+
+            if idx < len(mappings) - 1 and project_delay > 0:
+                time.sleep(project_delay)
+
+        if hit_rate_limit:
+            sleep_s = min(backoff_base * (2 ** (rate_limit_hits - 1)), backoff_max)
+            print(
+                f"[POLLER BACKOFF] HTTP 429 (próba #{rate_limit_hits}) — "
+                f"przerywam cykl i czekam {sleep_s}s",
+                flush=True,
+            )
+        else:
+            rate_limit_hits = 0
+            sleep_s = poll_interval
+            print(
+                f"[POLLER] cykl: total={len(mappings)} up_to_date={up_to_date} "
+                f"synced={synced} errors={errors} next={sleep_s}s",
+                flush=True,
+            )
+
+        time.sleep(sleep_s)
 
 
 @app.on_event("startup")
