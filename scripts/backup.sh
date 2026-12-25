@@ -10,6 +10,7 @@ BACKUP_OWNER="${BACKUP_OWNER:-${USER:-$(id -un)}}"
 HELPER_IMAGE="${HELPER_IMAGE:-alpine}"
 KEYCLOAK_CONTAINER="${KEYCLOAK_CONTAINER:-keycloak}"
 BRIDGE_CONTAINER="${BRIDGE_CONTAINER:-overleaf-gitlab-bridge}"
+CADDY_CONTAINER="${CADDY_CONTAINER:-caddy-proxy}"
 
 TS="$(date +%F_%H%M%S)"
 DEST="$BACKUP_ROOT/$TS"
@@ -18,6 +19,7 @@ mkdir -p "$DEST"
 OVERLEAF_STOPPED=0
 BRIDGE_STOPPED=0
 KEYCLOAK_STOPPED=0
+CADDY_STOPPED=0
 
 cleanup() {
     if [[ "$OVERLEAF_STOPPED" -eq 1 ]]; then
@@ -30,6 +32,9 @@ cleanup() {
     fi
     if [[ "$KEYCLOAK_STOPPED" -eq 1 ]]; then
         docker start "$KEYCLOAK_CONTAINER" >/dev/null || echo "Błąd: nie udało się uruchomić Keycloak" >&2
+    fi
+    if [[ "$CADDY_STOPPED" -eq 1 ]]; then
+        docker start "$CADDY_CONTAINER" >/dev/null || echo "Błąd: nie udało się uruchomić Caddy" >&2
     fi
     if [[ "$BRIDGE_STOPPED" -eq 1 ]]; then
         docker start "$BRIDGE_CONTAINER" >/dev/null || echo "Błąd: nie udało się uruchomić mostka" >&2
@@ -95,6 +100,21 @@ if [[ -z "$BRIDGE_VOL" ]]; then
     BRIDGE_VOL="${MATCHES[0]}"
 fi
 docker run --rm -v "$BRIDGE_VOL":/d:ro -v "$DEST":/b "$HELPER_IMAGE" tar -czf /b/bridge-data.tgz -C /d .
+
+# Caddy: kopia /data/caddy (klucze lokalnego CA, certyfikaty TLS i stan ACME)
+if ! docker inspect "$CADDY_CONTAINER" >/dev/null 2>&1; then
+    echo "Błąd: nie znaleziono kontenera $CADDY_CONTAINER" >&2
+    exit 1
+fi
+if is_running "$CADDY_CONTAINER"; then
+    docker stop "$CADDY_CONTAINER" >/dev/null
+    CADDY_STOPPED=1
+fi
+docker cp "$CADDY_CONTAINER:/data/caddy" - | gzip -c > "$DEST/caddy-data.tgz"
+if [[ "$CADDY_STOPPED" -eq 1 ]]; then
+    docker start "$CADDY_CONTAINER" >/dev/null
+    CADDY_STOPPED=0
+fi
 if [[ "$BRIDGE_STOPPED" -eq 1 ]]; then
     docker start "$BRIDGE_CONTAINER" >/dev/null
     BRIDGE_STOPPED=0

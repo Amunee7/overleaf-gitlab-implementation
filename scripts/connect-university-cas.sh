@@ -38,8 +38,7 @@ fi
 
 KEYCLOAK_DC="${DEPLOY_DIR}/keycloak/docker-compose.yml"
 if [[ -f "$KEYCLOAK_DC" ]]; then
-  sed -i -E "s|^([[:space:]]*KC_HOSTNAME:[[:space:]]*).*|\1\"https://${SSO_BROKER_DOMAIN}\"|" "$KEYCLOAK_DC"
-  docker compose -f "$KEYCLOAK_DC" up -d
+  docker compose --env-file "$ENV_FILE" -f "$KEYCLOAK_DC" up -d
 fi
 
 if ! docker ps --format '{{.Names}}' | grep -qx 'keycloak'; then
