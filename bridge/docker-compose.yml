@@ -4,7 +4,7 @@ services:
     container_name: overleaf-gitlab-bridge
     restart: always
     ports:
-      - "${BRIDGE_PORT:-8090}:8090"
+      - "127.0.0.1:${BRIDGE_PORT:-8090}:8090"
     environment:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - GITLAB_DOMAIN=${GITLAB_DOMAIN}
@@ -17,6 +17,7 @@ services:
     networks:
       - default
       - overleaf_net
+      - gitlab_net
 
 volumes:
   bridge_data:
@@ -25,3 +26,7 @@ networks:
   overleaf_net:
     external: true
     name: overleaf_default
+
+  gitlab_net:
+    external: true
+    name: gitlab_default

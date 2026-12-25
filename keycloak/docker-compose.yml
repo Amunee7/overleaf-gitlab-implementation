@@ -8,8 +8,8 @@ services:
       - --import-realm
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-AdminPrz2026!}
-      KC_HOSTNAME: https://cas.prz.local
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Brak zmiennej KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: https://${SSO_BROKER_DOMAIN:?Brak zmiennej SSO_BROKER_DOMAIN}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
     ports:
