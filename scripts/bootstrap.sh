@@ -34,21 +34,39 @@ grep -q '^GITLAB_API_TOKEN=' "$ENV_FILE" \
   || echo "GITLAB_API_TOKEN=${API_TOKEN}" >> "$ENV_FILE"
 
 GITLAB_PORT="${GITLAB_PORT:-8929}"
-BRIDGE_PORT="${BRIDGE_PORT:-8090}"
 GITLAB_API="http://127.0.0.1:${GITLAB_PORT}/api/v4"
-HOOK_URL="http://overleaf-gitlab-bridge:${BRIDGE_PORT}/webhook/gitlab"
+HOOK_HOST="${BRIDGE_WEBHOOK_HOST:-overleaf-gitlab-bridge}"
+HOOK_URL="http://${HOOK_HOST}:8090/webhook/gitlab"
 
-# 2. Zezwól na webhooki oraz system hooki w sieci wewnętrznej Dockera
-curl -fsS --retry 30 --retry-connrefused --retry-delay 10 \
-  --request PUT --header "PRIVATE-TOKEN: ${API_TOKEN}" \
-  "${GITLAB_API}/application/settings?allow_local_requests_from_web_hooks_and_services=true&allow_local_requests_from_system_hooks=true" >/dev/null
-echo "GitLab: ustawienia sieciowe dla webhooków i system hooków zapisane."
+# 2. Wąska allowlista dla webhooków/system hooków (wyłącznie kontener mostka)
+docker exec -e HOOK_HOST="$HOOK_HOST" gitlab gitlab-rails runner '
+  host = ENV.fetch("HOOK_HOST")
+  s = ApplicationSetting.current
+  field = s.respond_to?(:outbound_local_requests_allowlist) ? :outbound_local_requests_allowlist : :outbound_local_requests_whitelist
+  list = Array(s.public_send(field))
+  attrs = {
+    allow_local_requests_from_web_hooks_and_services: false,
+    allow_local_requests_from_system_hooks: false
+  }
+  attrs[field] = list + [host] unless list.include?(host)
+  s.update!(attrs)
+  puts "GitLab allowlist: #{field}=#{s.reload.public_send(field).inspect}"
+'
 
 # 3. Utwórz globalny System Hook (jeśli jeszcze nie istnieje)
-EXISTING_HOOKS="$(curl -fsS --header "PRIVATE-TOKEN: ${API_TOKEN}" "${GITLAB_API}/hooks")"
+EXISTING_HOOKS="$(curl -fsS --retry 10 --retry-connrefused --retry-delay 5 \
+  --header "PRIVATE-TOKEN: ${API_TOKEN}" "${GITLAB_API}/hooks")"
 if echo "$EXISTING_HOOKS" | grep -qF "$HOOK_URL"; then
   echo "GitLab: globalny System Hook już istnieje."
+  [ -n "${WEBHOOK_SECRET:-}" ] || echo "Uwaga: WEBHOOK_SECRET w deploy.env jest pusty — ustaw go i zaktualizuj sekret w istniejącym System Hooku." >&2
 else
+  if [ -z "${WEBHOOK_SECRET:-}" ]; then
+    WEBHOOK_SECRET="$(openssl rand -hex 24)"
+    grep -q '^WEBHOOK_SECRET=' "$ENV_FILE" \
+      && sed -i "s|^WEBHOOK_SECRET=.*|WEBHOOK_SECRET=${WEBHOOK_SECRET}|" "$ENV_FILE" \
+      || echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}" >> "$ENV_FILE"
+    echo "Wygenerowano WEBHOOK_SECRET w deploy.env."
+  fi
   curl -fsS --request POST --header "PRIVATE-TOKEN: ${API_TOKEN}" \
     --data-urlencode "url=${HOOK_URL}" \
     --data "push_events=true" \

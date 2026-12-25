@@ -4,6 +4,10 @@ services:
     container_name: gitlab
     restart: always
     hostname: 'gitlab'
+    extra_hosts:
+      - "${SSO_BROKER_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
+      - "${GITLAB_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
+      - "${OVERLEAF_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
     environment:
       GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD}
       GITLAB_OMNIBUS_CONFIG: |
@@ -32,7 +36,7 @@ services:
                 secret: '${GITLAB_OIDC_CLIENT_SECRET}',
                 redirect_uri: 'https://${GITLAB_DOMAIN}/users/auth/openid_connect/callback',
                 scheme: 'https',
-                host: '${PUBLIC_HOST}',
+                host: '${SSO_BROKER_DOMAIN}',
                 port: 443,
                 authorization_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/auth',
                 token_endpoint: 'https://${SSO_BROKER_DOMAIN}/realms/prz/protocol/openid-connect/token',

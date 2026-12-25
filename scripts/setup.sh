@@ -22,22 +22,41 @@ if [ "${OVERLEAF_ADMIN_EMAIL:-CHANGE_ME}" = "CHANGE_ME" ]; then
   echo "Ustaw OVERLEAF_ADMIN_EMAIL w $ENV_FILE i uruchom skrypt ponownie." >&2
   exit 1
 fi
+EXTRA_IP="${EXTRA_HOSTS_IP:-${PUBLIC_HOST:-}}"
+[ -n "$EXTRA_IP" ] || { echo "Ustaw PUBLIC_HOST lub EXTRA_HOSTS_IP w $ENV_FILE." >&2; exit 1; }
 
-# 1. Start Caddy i eksport certyfikatu Caddy CA przed uruchomieniem GitLaba i Bridge
-(cd "$REPO_DIR/caddy" && docker compose up -d)
+# 1. Start Caddy i eksport certyfikatu Caddy CA przed uruchomieniem pozostałych usług
+(cd "$REPO_DIR/caddy" && docker compose --env-file "$ENV_FILE" up -d)
 for _ in $(seq 1 30); do
   if docker exec caddy-proxy test -f /data/caddy/pki/authorities/local/root.crt 2>/dev/null; then
     break
   fi
   sleep 1
 done
+docker exec caddy-proxy test -f /data/caddy/pki/authorities/local/root.crt \
+  || { echo "BŁĄD: brak root.crt w caddy-proxy." >&2; exit 1; }
 
-sudo rm -rf "$REPO_DIR/gitlab/config/trusted-certs/caddy-ca.crt"
-sudo mkdir -p "$REPO_DIR/gitlab/config/trusted-certs"
+CA_FILE="$REPO_DIR/gitlab/config/trusted-certs/caddy-ca.crt"
+[ -d "$CA_FILE" ] && sudo rm -rf "$CA_FILE"
+CA_TMP="$(mktemp)"
 {
   docker exec caddy-proxy cat /data/caddy/pki/authorities/local/root.crt
   docker exec caddy-proxy cat /data/caddy/pki/authorities/local/intermediate.crt
-} | sudo tee "$REPO_DIR/gitlab/config/trusted-certs/caddy-ca.crt" >/dev/null
+} > "$CA_TMP"
+CA_CHANGED=0
+if ! sudo test -f "$CA_FILE" || ! sudo cmp -s "$CA_TMP" "$CA_FILE"; then
+  sudo mkdir -p "$REPO_DIR/gitlab/config/trusted-certs"
+  sudo cp "$CA_TMP" "$CA_FILE"
+  sudo chmod 644 "$CA_FILE"
+  CA_CHANGED=1
+fi
+rm -f "$CA_TMP"
+
+if [ "$CA_CHANGED" -eq 1 ] || [ ! -f /usr/local/share/ca-certificates/caddy-local.crt ]; then
+  docker exec caddy-proxy cat /data/caddy/pki/authorities/local/root.crt \
+    | sudo tee /usr/local/share/ca-certificates/caddy-local.crt >/dev/null
+  sudo update-ca-certificates
+fi
 
 # 2. Instalacja i konfiguracja Overleaf Toolkit
 if [ -d "$TOOLKIT_DIR" ] && [ ! -x "$TOOLKIT_DIR/bin/init" ]; then
@@ -48,9 +67,29 @@ fi
 git -C "$TOOLKIT_DIR" checkout "$TOOLKIT_REF"
 [ -f "$TOOLKIT_DIR/config/overleaf.rc" ] || (cd "$TOOLKIT_DIR" && bin/init)
 
-for f in overleaf.rc version docker-compose.override.yml; do
+for f in overleaf.rc version; do
   cp "$REPO_DIR/overleaf/config/$f" "$TOOLKIT_DIR/config/$f"
 done
+
+[ -d "$TOOLKIT_DIR/config/caddy-ca.pem" ] && sudo rm -rf "$TOOLKIT_DIR/config/caddy-ca.pem"
+cp -f "$CA_FILE" "$TOOLKIT_DIR/config/caddy-ca.pem"
+chmod 644 "$TOOLKIT_DIR/config/caddy-ca.pem"
+
+SHARE_IMG="$(awk '/image:/ {print $2; exit}' "$REPO_DIR/overleaf/config/docker-compose.override.yml")"
+SHARE_IMG="${SHARE_IMG:-overleafcep/sharelatex:6.3.0-ext-v5.1}"
+cat <<YAML > "$TOOLKIT_DIR/config/docker-compose.override.yml"
+services:
+  sharelatex:
+    image: ${SHARE_IMG}
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/caddy-ca.pem
+    extra_hosts:
+      - "${SSO_BROKER_DOMAIN}:${EXTRA_IP}"
+      - "${GITLAB_DOMAIN}:${EXTRA_IP}"
+      - "${OVERLEAF_DOMAIN}:${EXTRA_IP}"
+    volumes:
+      - ${TOOLKIT_DIR}/config/caddy-ca.pem:/etc/ssl/certs/caddy-ca.pem:ro
+YAML
 
 if [ ! -f "$TOOLKIT_DIR/config/.variables.provisioned" ]; then
   cp "$REPO_DIR/overleaf/config/variables.env.example" "$TOOLKIT_DIR/config/variables.env"
@@ -68,17 +107,26 @@ PY
   touch "$TOOLKIT_DIR/config/.variables.provisioned"
 fi
 
+TEX_IMG="$(sed -n 's/^TEX_LIVE_DOCKER_IMAGE=//p' "$TOOLKIT_DIR/config/variables.env" 2>/dev/null | tail -n1 || true)"
+if [ -n "$TEX_IMG" ] && ! docker image inspect "$TEX_IMG" >/dev/null 2>&1; then
+  docker pull "$TEX_IMG"
+fi
+
 (cd "$TOOLKIT_DIR" && bin/up -d)
 
-# 3. Start GitLab CE (z docker-compose.override.yml dla extra_hosts domen *.prz.local)
+# 3. Start GitLab CE (extra_hosts jest już w gitlab/docker-compose.yml)
 mkdir -p "$GITLAB_DIR"
 if [ "$GITLAB_DIR" != "$REPO_DIR/gitlab" ]; then
   cp "$REPO_DIR/gitlab/docker-compose.yml" "$GITLAB_DIR/docker-compose.yml"
-  [ -f "$REPO_DIR/gitlab/docker-compose.override.yml" ] && cp "$REPO_DIR/gitlab/docker-compose.override.yml" "$GITLAB_DIR/docker-compose.override.yml"
 fi
+OLD_GL_ID="$(docker inspect -f '{{.Id}}' gitlab 2>/dev/null || true)"
 (cd "$GITLAB_DIR" && docker compose --env-file "$ENV_FILE" up -d)
+NEW_GL_ID="$(docker inspect -f '{{.Id}}' gitlab 2>/dev/null || true)"
+if [ "$CA_CHANGED" -eq 1 ] && [ -n "$OLD_GL_ID" ] && [ "$OLD_GL_ID" = "$NEW_GL_ID" ]; then
+  docker exec gitlab gitlab-ctl reconfigure
+fi
 
-# 4. Inicjalizacja GitLaba (token API do deploy.env, ustawienia webhooków, System Hook)
+# 4. Inicjalizacja GitLaba (token API do deploy.env, allowlista webhooków, System Hook)
 "$REPO_DIR/scripts/bootstrap.sh"
 
 # 5. Start mostka Overleaf <-> GitLab (po zapisaniu GITLAB_API_TOKEN w deploy.env)

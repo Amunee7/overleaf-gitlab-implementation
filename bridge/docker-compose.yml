@@ -3,6 +3,10 @@ services:
     build: .
     container_name: overleaf-gitlab-bridge
     restart: always
+    extra_hosts:
+      - "${SSO_BROKER_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
+      - "${GITLAB_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
+      - "${OVERLEAF_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
     ports:
       - "127.0.0.1:${BRIDGE_PORT:-8090}:8090"
     environment:
@@ -12,8 +16,11 @@ services:
       - OVERLEAF_GIT_INTERNAL_URL=http://git-bridge:8000
       - MONGO_URI=mongodb://mongo:27017
       - MONGO_DB=sharelatex
+      - SSL_CERT_FILE=/etc/ssl/certs/caddy-ca.pem
+      - GIT_SSL_CAINFO=/etc/ssl/certs/caddy-ca.pem
     volumes:
       - bridge_data:/var/lib/bridge
+      - ../gitlab/config/trusted-certs/caddy-ca.crt:/etc/ssl/certs/caddy-ca.pem:ro
     networks:
       - default
       - overleaf_net
@@ -26,7 +33,6 @@ networks:
   overleaf_net:
     external: true
     name: overleaf_default
-
   gitlab_net:
     external: true
     name: gitlab_default
