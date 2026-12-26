@@ -134,10 +134,10 @@ rm -f "$REPO_DIR/bridge/.env"
 (cd "$REPO_DIR/bridge" && docker compose --env-file "$ENV_FILE" up -d --build)
 
 # 6. Konfiguracja SSO (Keycloak OIDC/CAS)
-if [ -n "${UNIV_IDP_URL:-}" ] && [ -x "$REPO_DIR/scripts/connect-university-cas.sh" ]; then
+if [ -n "${UNIV_IDP_DISCOVERY_URL:-}" ] && [ -x "$REPO_DIR/scripts/connect-university-cas.sh" ]; then
     "$REPO_DIR/scripts/connect-university-cas.sh"
 else
-    echo "Pominięto konfigurację zewnętrznego IdP (brak UNIV_IDP_URL)."
+    echo "Pominięto konfigurację zewnętrznego IdP (brak UNIV_IDP_DISCOVERY_URL)."
 fi
 
 ( crontab -l 2>/dev/null | grep -v 'scripts/backup.sh' ; \
