@@ -14,7 +14,7 @@ from urllib.parse import quote, urlparse
 
 import httpx
 from bson import ObjectId
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 from pymongo import MongoClient
 
@@ -645,17 +645,23 @@ def discover_new_overleaf_projects() -> list[dict]:
     return created
 
 
+
+def verify_bridge_token(x_gitlab_token: str | None = Header(default=None)):
+    if WEBHOOK_SECRET and x_gitlab_token != WEBHOOK_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "mappings": len(MAPPINGS)}
 
 
-@app.get("/mappings")
+@app.get("/mappings", dependencies=[Depends(verify_bridge_token)])
 def list_mappings():
     return {"count": len(MAPPINGS), "items": MAPPINGS}
 
 
-@app.post("/mappings")
+@app.post("/mappings", dependencies=[Depends(verify_bridge_token)])
 def add_mapping(item: MappingCreate):
     MAPPINGS[:] = [m for m in MAPPINGS if m["id"] != item.id]
     MAPPINGS.append(item.model_dump())
@@ -663,7 +669,7 @@ def add_mapping(item: MappingCreate):
     return {"added": item.id, "total": len(MAPPINGS)}
 
 
-@app.post("/discover")
+@app.post("/discover", dependencies=[Depends(verify_bridge_token)])
 def trigger_discovery():
     try:
         created = discover_new_overleaf_projects()
@@ -672,7 +678,7 @@ def trigger_discovery():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/sync/{mapping_id}")
+@app.post("/sync/{mapping_id}", dependencies=[Depends(verify_bridge_token)])
 def trigger_sync(mapping_id: str):
     for m in MAPPINGS:
         if m["id"] == mapping_id:
@@ -686,11 +692,8 @@ def trigger_sync(mapping_id: str):
     raise HTTPException(status_code=404, detail="Nie znaleziono mapowania")
 
 
-@app.post("/webhook/gitlab")
-async def gitlab_webhook(request: Request):
-    if WEBHOOK_SECRET and request.headers.get("X-Gitlab-Token") != WEBHOOK_SECRET:
-        raise HTTPException(status_code=401, detail="Bad token")
-    payload = await request.json()
+@app.post("/webhook/gitlab", dependencies=[Depends(verify_bridge_token)])
+def gitlab_webhook(payload: dict = Body(...)):
     path_with_ns = payload.get("project", {}).get("path_with_namespace", "")
     repo_http_url = payload.get("project", {}).get("git_http_url", "")
     results = []

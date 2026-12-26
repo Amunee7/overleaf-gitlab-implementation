@@ -2,15 +2,17 @@ services:
   bridge:
     build: .
     container_name: overleaf-gitlab-bridge
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT:-8090}:8090"
     restart: always
     extra_hosts:
       - "${SSO_BROKER_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
       - "${GITLAB_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
       - "${OVERLEAF_DOMAIN}:${EXTRA_HOSTS_IP:-${PUBLIC_HOST}}"
-    ports:
-      - "127.0.0.1:${BRIDGE_PORT:-8090}:8090"
     environment:
-      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
+      - WEBHOOK_SECRET=${POLL_INTERVAL: ${POLL_INTERVAL:-30}
+      CONFLICT_POLICY: ${CONFLICT_POLICY:-overleaf}
+      WEBHOOK_SECRET:-}
       - GITLAB_DOMAIN=${GITLAB_DOMAIN}
       - GITLAB_API_TOKEN=${GITLAB_API_TOKEN}
       - OVERLEAF_GIT_INTERNAL_URL=http://git-bridge:8000

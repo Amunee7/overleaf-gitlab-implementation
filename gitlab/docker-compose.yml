@@ -49,7 +49,7 @@ services:
         ]
     ports:
       - '127.0.0.1:${GITLAB_PORT}:${GITLAB_PORT}'
-      - '2224:22'
+      - '127.0.0.1:2224:22'
     volumes:
       - ./config:/etc/gitlab
       - ./logs:/var/log/gitlab

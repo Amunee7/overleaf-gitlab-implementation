@@ -21,7 +21,7 @@ print(json.dumps({
 PY
 )"
 
-curl -fsS -X POST "http://${PUBLIC_HOST}:${BRIDGE_PORT}/mappings" \
+curl -fsS -X POST -H "X-Gitlab-Token: ${WEBHOOK_SECRET:-}" "http://127.0.0.1:${BRIDGE_PORT}/mappings" \
   -H 'Content-Type: application/json' -d "$BODY"
 echo
 echo "Mapowanie zarejestrowane (obsługiwane przez globalny System Hook)."
