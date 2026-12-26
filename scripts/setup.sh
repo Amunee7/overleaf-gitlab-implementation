@@ -22,6 +22,10 @@ if [ "${OVERLEAF_ADMIN_EMAIL:-CHANGE_ME}" = "CHANGE_ME" ]; then
   echo "Ustaw OVERLEAF_ADMIN_EMAIL w $ENV_FILE i uruchom skrypt ponownie." >&2
   exit 1
 fi
+if [[ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" || "${KEYCLOAK_ADMIN_PASSWORD}" == CHANGE_ME* ]]; then
+  echo "BŁĄD: Ustaw prawidłowe KEYCLOAK_ADMIN_PASSWORD w $ENV_FILE (nie może zaczynać się od CHANGE_ME)." >&2
+  exit 1
+fi
 EXTRA_IP="${EXTRA_HOSTS_IP:-${PUBLIC_HOST:-}}"
 [ -n "$EXTRA_IP" ] || { echo "Ustaw PUBLIC_HOST lub EXTRA_HOSTS_IP w $ENV_FILE." >&2; exit 1; }
 
@@ -58,7 +62,11 @@ if [ "$CA_CHANGED" -eq 1 ] || [ ! -f /usr/local/share/ca-certificates/caddy-loca
   sudo update-ca-certificates
 fi
 
-# 2. Instalacja i konfiguracja Overleaf Toolkit
+# 2. Start Keycloak (przed Overleafem i GitLabem)
+echo "Uruchamianie serwera Keycloak..."
+(cd "$REPO_DIR/keycloak" && docker compose --env-file "$ENV_FILE" up -d)
+
+# 3. Instalacja i konfiguracja Overleaf Toolkit
 if [ -d "$TOOLKIT_DIR" ] && [ ! -x "$TOOLKIT_DIR/bin/init" ]; then
   echo "BŁĄD: $TOOLKIT_DIR istnieje, ale to nie jest Overleaf Toolkit (brak bin/init)." >&2
   exit 1
@@ -114,7 +122,7 @@ fi
 
 (cd "$TOOLKIT_DIR" && bin/up -d)
 
-# 3. Start GitLab CE (extra_hosts jest już w gitlab/docker-compose.yml)
+# 4. Start GitLab CE (extra_hosts jest już w gitlab/docker-compose.yml)
 mkdir -p "$GITLAB_DIR"
 if [ "$GITLAB_DIR" != "$REPO_DIR/gitlab" ]; then
   cp "$REPO_DIR/gitlab/docker-compose.yml" "$GITLAB_DIR/docker-compose.yml"
@@ -126,14 +134,14 @@ if [ "$CA_CHANGED" -eq 1 ] && [ -n "$OLD_GL_ID" ] && [ "$OLD_GL_ID" = "$NEW_GL_I
   docker exec gitlab gitlab-ctl reconfigure
 fi
 
-# 4. Inicjalizacja GitLaba (token API do deploy.env, allowlista webhooków, System Hook)
+# 5. Inicjalizacja GitLaba (token API do deploy.env, allowlista webhooków, System Hook)
 "$REPO_DIR/scripts/bootstrap.sh"
 
-# 5. Start mostka Overleaf <-> GitLab (po zapisaniu GITLAB_API_TOKEN w deploy.env)
+# 6. Start mostka Overleaf <-> GitLab (po zapisaniu GITLAB_API_TOKEN w deploy.env)
 rm -f "$REPO_DIR/bridge/.env"
 (cd "$REPO_DIR/bridge" && docker compose --env-file "$ENV_FILE" up -d --build)
 
-# 6. Konfiguracja SSO (Keycloak OIDC/CAS)
+# 7. Konfiguracja SSO (Keycloak OIDC)
 if [ -n "${UNIV_IDP_DISCOVERY_URL:-}" ] && [ -x "$REPO_DIR/scripts/connect-university-cas.sh" ]; then
     "$REPO_DIR/scripts/connect-university-cas.sh"
 else
